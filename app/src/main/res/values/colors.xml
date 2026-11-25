@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dark_blue">#103B59</color>
+    <color name="primary_blue">#087FA8</color>
+    <color name="turquoise">#00D5D9</color>
+    <color name="white">#FFFFFF</color>
+    <color name="app_background">#F2F5FA</color>
+    <color name="primary_text">#252525</color>
+    <color name="secondary_text">#738096</color>
+    <color name="payment_green">#188754</color>
+    <color name="overdue_red">#C93636</color>
+    <color name="balance_yellow">#F2C94C</color>
+    <color name="warning_orange">#E58A16</color>
+    <color name="border_divider">#E5E7EB</color>
+</resources>

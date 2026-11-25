@@ -1,0 +1,431 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
+import com.example.database.AppDatabase
+import com.example.models.SmsMethod
+import com.example.security.BiometricAuthHelper
+import com.example.security.BiometricCapabilityStatus
+import com.example.ui.MainViewModel
+import com.example.ui.components.LedgerCard
+import com.example.ui.components.PrimaryActionButton
+import com.example.ui.components.SecondaryActionButton
+import com.example.ui.components.StatusPill
+import com.example.ui.navigation.*
+import com.example.ui.theme.AccentPreset
+import com.example.ui.theme.LocalLedgerColors
+import com.example.utils.LocalAppStrings
+
+@Composable
+fun SettingsScreen(
+    vm: MainViewModel,
+    onNavigate: (Any) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val semantic = LocalLedgerColors.current
+    val context = LocalContext.current
+    val currentSettings by vm.settings.collectAsStateWithLifecycle()
+    val currencies by vm.currencies.collectAsStateWithLifecycle()
+    val customers by vm.customerSummaries.collectAsStateWithLifecycle()
+    val transactions by vm.allTransactions.collectAsStateWithLifecycle()
+
+    var storeName by remember(currentSettings) { mutableStateOf(currentSettings.storeName) }
+    var contactPhone by remember(currentSettings) { mutableStateOf(currentSettings.contactPhone) }
+    var currencyCode by remember(currentSettings) { mutableStateOf(currentSettings.defaultCurrencyCode) }
+    var allowCredit by remember(currentSettings) { mutableStateOf(currentSettings.allowCreditBalances) }
+    var graceDays by remember(currentSettings) { mutableStateOf(currentSettings.overdueDaysGrace.toString()) }
+    var reminderInterval by remember(currentSettings) { mutableStateOf(currentSettings.minReminderIntervalHours.toString()) }
+    var batchSizeText by remember(currentSettings) { mutableStateOf(currentSettings.batchSizeLimit.toString()) }
+    var daysBeforeText by remember(currentSettings) { mutableStateOf(currentSettings.reminderDaysBeforeDue.toString()) }
+    var maxRemindersText by remember(currentSettings) { mutableStateOf(currentSettings.maxReminderCount.toString()) }
+    var smsMethod by remember(currentSettings) { mutableStateOf(currentSettings.defaultSmsMethod) }
+    var themeMode by remember(currentSettings) { mutableStateOf(currentSettings.themeMode) }
+    var languageCode by remember(currentSettings) { mutableStateOf(currentSettings.languageCode) }
+    var accentTheme by remember(currentSettings) { mutableStateOf(currentSettings.accentTheme) }
+    var autoReminders by remember(currentSettings) { mutableStateOf(currentSettings.autoRemindersEnabled) }
+
+    val syncPrefs by vm.syncPreferences.collectAsStateWithLifecycle()
+    val biometricStatus = remember(context) { BiometricAuthHelper.checkBiometricStatus(context) }
+
+    var pinLockEnabled by remember(currentSettings) { mutableStateOf(currentSettings.pinLockEnabled) }
+    var biometricLockEnabled by remember(currentSettings) { mutableStateOf(currentSettings.biometricLockEnabled) }
+    var requireBiometricSensitive by remember(syncPrefs) { mutableStateOf(syncPrefs.requireBiometricForSensitiveActions) }
+    var newPinInput by remember { mutableStateOf("") }
+
+    var permRefreshTick by remember { mutableStateOf(0) }
+    val contactsGranted = remember(permRefreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    }
+    val smsGranted = remember(permRefreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+    }
+    val notifGranted = remember(permRefreshTick) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else true
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permRefreshTick++
+    }
+
+    LaunchedEffect(currentSettings) {
+        storeName = currentSettings.storeName
+        contactPhone = currentSettings.contactPhone
+        currencyCode = currentSettings.defaultCurrencyCode
+        allowCredit = currentSettings.allowCreditBalances
+        graceDays = currentSettings.overdueDaysGrace.toString()
+        reminderInterval = currentSettings.minReminderIntervalHours.toString()
+        batchSizeText = currentSettings.batchSizeLimit.toString()
+        daysBeforeText = currentSettings.reminderDaysBeforeDue.toString()
+        maxRemindersText = currentSettings.maxReminderCount.toString()
+        smsMethod = currentSettings.defaultSmsMethod
+        themeMode = currentSettings.themeMode
+        languageCode = currentSettings.languageCode
+        accentTheme = currentSettings.accentTheme
+        autoReminders = currentSettings.autoRemindersEnabled
+        pinLockEnabled = currentSettings.pinLockEnabled
+        biometricLockEnabled = currentSettings.biometricLockEnabled
+    }
+    LaunchedEffect(syncPrefs) {
+        requireBiometricSensitive = syncPrefs.requireBiometricForSensitiveActions
+    }
+
+    fun persist() {
+        vm.updateSettings(
+            currentSettings.copy(
+                storeName = storeName.trim().ifBlank { "Smart Ledger" },
+                contactPhone = contactPhone.trim(),
+                defaultCurrencyCode = currencyCode,
+                allowCreditBalances = allowCredit,
+                overdueDaysGrace = graceDays.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                minReminderIntervalHours = reminderInterval.toIntOrNull()?.coerceAtLeast(1) ?: 24,
+                batchSizeLimit = batchSizeText.toIntOrNull()?.coerceIn(1, 20) ?: 20,
+                reminderDaysBeforeDue = daysBeforeText.toIntOrNull()?.coerceIn(0, 30) ?: 2,
+                maxReminderCount = maxRemindersText.toIntOrNull()?.coerceIn(1, 20) ?: 3,
+                defaultSmsMethod = smsMethod,
+                themeMode = themeMode,
+                languageCode = languageCode,
+                accentTheme = accentTheme,
+                autoRemindersEnabled = autoReminders
+            )
+        )
+        vm.postMessage(if (languageCode != "en") "تم حفظ جميع الإعدادات" else "Settings saved")
+    }
+
+    val dbFileSizeKb = remember(transactions.size) {
+        val dbFile = context.getDatabasePath(AppDatabase.DATABASE_NAME)
+        if (dbFile.exists()) dbFile.length() / 1024L else 0L
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(strings.settings, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(
+                if (strings.isArabic) "17 قسماً متكاملاً لإدارة النظام، المظهر، الرسائل، التذكيرات، الحماية والبيانات" else "17 Organized Settings Categories for Ledger, Themes, SMS, Reminders, Security & Data",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // Category 1-4: General, Language, Themes, Icons
+        item {
+            LedgerCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (strings.isArabic) "1. الإعدادات العامة واللغة (RTL/LTR)" else "1. General & Language", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(storeName, { storeName = it }, label = { Text(if (strings.isArabic) "اسم المتجر / النشاط" else "Store Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(contactPhone, { contactPhone = it }, label = { Text(if (strings.isArabic) "رقم التواصل" else "Contact Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = languageCode == "ar",
+                            onClick = {
+                                languageCode = "ar"
+                                vm.updateSettings(currentSettings.copy(languageCode = "ar"))
+                            },
+                            label = { Text("العربية (RTL)") },
+                            modifier = Modifier.testTag("lang_ar_chip")
+                        )
+                        FilterChip(
+                            selected = languageCode == "en",
+                            onClick = {
+                                languageCode = "en"
+                                vm.updateSettings(currentSettings.copy(languageCode = "en"))
+                            },
+                            label = { Text("English (LTR)") },
+                            modifier = Modifier.testTag("lang_en_chip")
+                        )
+                    }
+
+                    Text(if (strings.isArabic) "2-4. المظهر، الألوان، الخطوط والأيقونات" else "2-4. Themes, Colors, Fonts & Icons", fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("light" to (if (strings.isArabic) "نهاري" else "Light"), "dark" to (if (strings.isArabic) "ليلي" else "Dark"), "system" to (if (strings.isArabic) "النظام" else "System")).forEach { (key, label) ->
+                            FilterChip(
+                                selected = themeMode == key,
+                                onClick = {
+                                    themeMode = key
+                                    vm.updateSettings(currentSettings.copy(themeMode = key))
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AccentPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = accentTheme == preset.key,
+                                onClick = {
+                                    accentTheme = preset.key
+                                    vm.updateSettings(currentSettings.copy(accentTheme = preset.key))
+                                },
+                                label = { Text(if (strings.isArabic) preset.labelAr else preset.labelEn) }
+                            )
+                        }
+                    }
+                    PrimaryActionButton(
+                        text = strings.appearanceCustomizer,
+                        onClick = { onNavigate(AppearanceCustomizerRoute) },
+                        modifier = Modifier.fillMaxWidth().testTag("open_appearance_studio_button")
+                    )
+                }
+            }
+        }
+
+        // Category 5-8: Customers, Debts, Payments, Currencies
+        item {
+            LedgerCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (strings.isArabic) "5-8. العملاء والديون والمدفوعات والعملات" else "5-8. Customers, Debts, Payments & Currencies", fontWeight = FontWeight.Bold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        currencies.forEach { c ->
+                            FilterChip(selected = currencyCode == c.code, onClick = { currencyCode = c.code }, label = { Text("${c.code} (${c.symbol})") })
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (strings.isArabic) "السماح بالأرصدة الدائنة (الدفع الزائد)" else "Allow Credit Balances (Overpayments)", modifier = Modifier.weight(1f))
+                        Switch(checked = allowCredit, onCheckedChange = { allowCredit = it })
+                    }
+                    SecondaryActionButton(strings.customerGroups, onClick = { onNavigate(CustomerGroupsRoute) }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+
+        // Category 9-11: SMS, Batches (<=20), Reminders, Notifications
+        item {
+            LedgerCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (strings.isArabic) "9-11. الرسائل (SMS) والدفعات والتذكيرات والإشعارات" else "9-11. SMS, Batches, Reminders & Notifications", fontWeight = FontWeight.Bold)
+                    Text(if (strings.isArabic) "طريقة إرسال SMS الافتراضية" else "Default SMS Method", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = smsMethod == SmsMethod.INTENT_APP.name, onClick = { smsMethod = SmsMethod.INTENT_APP.name }, label = { Text(if (strings.isArabic) "تطبيق الرسائل" else "Messaging App") })
+                        FilterChip(selected = smsMethod == SmsMethod.DIRECT_SMS.name, onClick = { smsMethod = SmsMethod.DIRECT_SMS.name }, label = { Text(if (strings.isArabic) "إرسال مباشر" else "Direct SMS") })
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(batchSizeText, { batchSizeText = it }, label = { Text(if (strings.isArabic) "حجم الدفعة (≤20)" else "Batch Size (≤20)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                        OutlinedTextField(graceDays, { graceDays = it }, label = { Text(if (strings.isArabic) "أيام السماح" else "Grace Days") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(daysBeforeText, { daysBeforeText = it }, label = { Text(if (strings.isArabic) "تذكير قبل (أيام)" else "Before Due (d)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                        OutlinedTextField(maxRemindersText, { maxRemindersText = it }, label = { Text(if (strings.isArabic) "حد التذكيرات" else "Max Reminders") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    }
+                    OutlinedTextField(reminderInterval, { reminderInterval = it }, label = { Text(if (strings.isArabic) "حماية التكرار (ساعة)" else "Cooldown (hrs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (strings.isArabic) "تفعيل التذكير وفحص الاستحقاق في الخلفية" else "Auto Background Reminder Worker", modifier = Modifier.weight(1f))
+                        Switch(checked = autoReminders, onCheckedChange = { autoReminders = it })
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SecondaryActionButton(strings.smsHub, onClick = { onNavigate(SmsHubRoute) }, modifier = Modifier.weight(1f))
+                        SecondaryActionButton(strings.notificationsCenter, onClick = { onNavigate(NotificationsCenterRoute) }, modifier = Modifier.weight(1f))
+                    }
+                    SecondaryActionButton(strings.remindersCenter, onClick = { onNavigate(RemindersCenterRoute) }, modifier = Modifier.fillMaxWidth())
+
+                    PrimaryActionButton(text = strings.save, onClick = { persist() }, modifier = Modifier.fillMaxWidth().testTag("save_settings_button"))
+                }
+            }
+        }
+
+        // Category 12: Security & PIN/Biometric Lock
+        item {
+            LedgerCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (strings.isArabic) "12. الأمان والحماية (PIN والبصمة)" else "12. Security Lock (PIN & Biometrics)", fontWeight = FontWeight.Bold)
+                    StatusPill(
+                        text = BiometricAuthHelper.statusLabel(biometricStatus, strings.isArabic),
+                        textColor = if (biometricStatus == BiometricCapabilityStatus.AVAILABLE) semantic.success else semantic.warning,
+                        backgroundColor = if (biometricStatus == BiometricCapabilityStatus.AVAILABLE) semantic.successContainer else semantic.warningContainer
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (strings.isArabic) "تفعيل قفل التطبيق برمز PIN" else "Enable PIN App Lock", modifier = Modifier.weight(1f))
+                        Switch(checked = pinLockEnabled, onCheckedChange = { pinLockEnabled = it })
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (strings.isArabic) "قفل التطبيق بالبصمة / التعرف على الوجه" else "Fingerprint / Face Recognition Lock",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = biometricLockEnabled,
+                            onCheckedChange = { biometricLockEnabled = it },
+                            modifier = Modifier.testTag("settings_biometric_switch")
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (strings.isArabic) "طلب البصمة عند استعادة النسخ الاحتياطية" else "Require Biometrics Before Backup Restores",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = requireBiometricSensitive,
+                            onCheckedChange = { requireBiometricSensitive = it },
+                            modifier = Modifier.testTag("settings_sensitive_biometric_switch")
+                        )
+                    }
+                    OutlinedTextField(
+                        value = newPinInput,
+                        onValueChange = { newPinInput = it },
+                        label = { Text(if (strings.isArabic) "رمز PIN جديد (4-8 أرقام - اختياري مع البصمة)" else "Set / Change PIN (optional if Biometrics active)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_pin_input")
+                    )
+                    SecondaryActionButton(
+                        text = if (strings.isArabic) "حفظ إعدادات الحماية والبصمة" else "Save Security & Biometric Settings",
+                        onClick = {
+                            vm.configureSecurityLock(
+                                pinEnabled = pinLockEnabled,
+                                newPin = newPinInput.ifBlank { null },
+                                biometricEnabled = biometricLockEnabled,
+                                requireBiometricSensitive = requireBiometricSensitive
+                            )
+                            newPinInput = ""
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("save_security_lock_button")
+                    )
+                }
+            }
+        }
+
+        // Category 13-16: Permissions, Backup, Cloud Sync, Import/Export, Reports, Advanced Logs
+        item {
+            LedgerCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (strings.isArabic) "13-16. الصلاحيات، النسخ السحابي، الاستيراد والسجلات" else "13-16. Permissions, Cloud Backup, Import & Logs", fontWeight = FontWeight.Bold)
+                    PermissionRow("READ_CONTACTS", contactsGranted, semantic.success, semantic.warning) {
+                        permLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    }
+                    PermissionRow("SEND_SMS", smsGranted, semantic.success, semantic.warning) {
+                        permLauncher.launch(Manifest.permission.SEND_SMS)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        PermissionRow("POST_NOTIFICATIONS", notifGranted, semantic.success, semantic.warning) {
+                            permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                    PrimaryActionButton(
+                        text = strings.cloudSync,
+                        onClick = { onNavigate(CloudSyncRoute) },
+                        modifier = Modifier.fillMaxWidth().testTag("settings_cloud_sync_button")
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SecondaryActionButton(strings.permissionsManager, onClick = { onNavigate(PermissionsRoute) }, modifier = Modifier.weight(1f))
+                        SecondaryActionButton(strings.backupRestore, onClick = { onNavigate(BackupRestoreRoute) }, modifier = Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SecondaryActionButton(strings.smsTemplates, onClick = { onNavigate(SmsTemplatesRoute) }, modifier = Modifier.weight(1f))
+                        SecondaryActionButton(strings.importLogs, onClick = { onNavigate(ImportLogsRoute) }, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (strings.isArabic) "فتح إعدادات صلاحيات النظام" else "Open App System Permissions") }
+                }
+            }
+        }
+
+        // Category 17: App Info & Database Health
+        item {
+            LedgerCard {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(if (strings.isArabic) "17. معلومات التطبيق وقاعدة البيانات" else "17. Database & App Information", fontWeight = FontWeight.Bold)
+                    Text("${strings.totalCustomers}: ${customers.size} | ${strings.transactionHistory}: ${transactions.size}")
+                    Text("SQLite DB Size: ${dbFileSizeKb} KB (Schema v2)")
+                    Text("Package: ${BuildConfig.APPLICATION_ID}")
+                    Text("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    name: String,
+    granted: Boolean,
+    okColor: androidx.compose.ui.graphics.Color,
+    warnColor: androidx.compose.ui.graphics.Color,
+    onRequest: () -> Unit
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusPill(
+                text = if (granted) "Granted" else "Not Granted",
+                textColor = if (granted) okColor else warnColor,
+                backgroundColor = (if (granted) okColor else warnColor).copy(alpha = 0.14f)
+            )
+            if (!granted) {
+                OutlinedButton(onClick = onRequest) { Text("Grant") }
+            }
+        }
+    }
+}

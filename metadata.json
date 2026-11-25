@@ -1,0 +1,6 @@
+{
+  "name": "Smart Ledger",
+  "description": "Offline financial accounting, customer debt ledger, incoming transfers, invoicing, SMS reminders, and database import/export manager.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,243 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() <= 200 &&
+             data.displayName is string && data.displayName.size() <= 120 &&
+             data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 150 &&
+             data.lastSyncedDevice is string && data.lastSyncedDevice.size() >= 1 && data.lastSyncedDevice.size() <= 120 &&
+             data.customerCount is int && data.customerCount >= 0 && data.customerCount <= 1000000 &&
+             data.transactionCount is int && data.transactionCount >= 0 && data.transactionCount <= 10000000 &&
+             data.backupChecksum is string && data.backupChecksum.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSyncedCustomer(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.localId is int && data.localId >= 1 &&
+             data.accountNumber is string && data.accountNumber.size() <= 64 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 160 &&
+             data.phone is string && data.phone.size() <= 40 &&
+             data.altPhone is string && data.altPhone.size() <= 40 &&
+             data.address is string && data.address.size() <= 300 &&
+             data.companyName is string && data.companyName.size() <= 160 &&
+             data.category is string && data.category.size() <= 80 &&
+             data.status is string && data.status in ['ACTIVE', 'ARCHIVED'] &&
+             data.currentBalance is number &&
+             data.totalDebts is number && data.totalDebts >= 0 &&
+             data.totalPayments is number && data.totalPayments >= 0 &&
+             (!('dueDateMillis' in data) || (data.dueDateMillis is int && data.dueDateMillis >= 0)) &&
+             data.notes is string && data.notes.size() <= 2000 &&
+             data.optedOutSms is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSyncedTransaction(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.localId is int && data.localId >= 1 &&
+             data.customerLocalId is int && data.customerLocalId >= 1 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 160 &&
+             data.type is string && data.type in [
+               'OPENING_BALANCE',
+               'DEBT',
+               'PAYMENT',
+               'ADJUSTMENT_DEBIT',
+               'ADJUSTMENT_CREDIT',
+               'TRANSFER_PAYMENT'
+             ] &&
+             data.amount is number && data.amount >= 0 &&
+             data.balanceAfter is number &&
+             data.dateMillis is int && data.dateMillis >= 0 &&
+             data.description is string && data.description.size() <= 500 &&
+             data.referenceNumber is string && data.referenceNumber.size() <= 80 &&
+             data.notes is string && data.notes.size() <= 1000 &&
+             data.currencyCode is string && data.currencyCode.size() >= 1 && data.currencyCode.size() <= 10 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudBackupSnapshot(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 120 &&
+             data.checksumSha256 is string && data.checksumSha256.size() >= 16 && data.checksumSha256.size() <= 128 &&
+             data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 100 &&
+             data.archiveFormat is string && data.archiveFormat == 'GZIP_BASE64' &&
+             data.archiveData is string && data.archiveData.size() >= 4 && data.archiveData.size() <= 850000 &&
+             data.customerCount is int && data.customerCount >= 0 && data.customerCount <= 1000000 &&
+             data.transactionCount is int && data.transactionCount >= 0 && data.transactionCount <= 10000000 &&
+             data.invoiceCount is int && data.invoiceCount >= 0 && data.invoiceCount <= 1000000 &&
+             data.exportedAtMillis is int && data.exportedAtMillis >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'email', 'displayName', 'storeName', 'lastSyncedDevice',
+                         'customerCount', 'transactionCount', 'backupChecksum', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'displayName', 'storeName', 'lastSyncedDevice',
+                         'customerCount', 'transactionCount', 'backupChecksum', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'email', 'displayName', 'storeName', 'lastSyncedDevice',
+                         'customerCount', 'transactionCount', 'backupChecksum', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /customers/{customerId} {
+        allow get: if isOwner(userId) && isValidId(customerId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(customerId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'localId', 'accountNumber', 'fullName', 'phone', 'altPhone',
+                           'address', 'companyName', 'category', 'status', 'currentBalance',
+                           'totalDebts', 'totalPayments', 'notes', 'optedOutSms', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'localId', 'accountNumber', 'fullName', 'phone', 'altPhone',
+                           'address', 'companyName', 'category', 'status', 'currentBalance',
+                           'totalDebts', 'totalPayments', 'dueDateMillis', 'notes', 'optedOutSms',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSyncedCustomer(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(customerId) &&
+                         isValidSyncedCustomer(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().localId == existing().localId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'accountNumber', 'fullName', 'phone', 'altPhone', 'address',
+                           'companyName', 'category', 'status', 'currentBalance',
+                           'totalDebts', 'totalPayments', 'dueDateMillis', 'notes',
+                           'optedOutSms', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(customerId);
+      }
+
+      match /transactions/{txId} {
+        allow get: if isOwner(userId) && isValidId(txId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(txId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'localId', 'customerLocalId', 'customerName', 'type',
+                           'amount', 'balanceAfter', 'dateMillis', 'description',
+                           'referenceNumber', 'notes', 'currencyCode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'localId', 'customerLocalId', 'customerName', 'type',
+                           'amount', 'balanceAfter', 'dateMillis', 'description',
+                           'referenceNumber', 'notes', 'currencyCode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSyncedTransaction(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(txId) &&
+                         isValidSyncedTransaction(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().localId == existing().localId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'customerLocalId', 'customerName', 'type', 'amount', 'balanceAfter',
+                           'dateMillis', 'description', 'referenceNumber', 'notes',
+                           'currencyCode', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(txId);
+      }
+
+      match /backups/{backupId} {
+        allow get: if isOwner(userId) && isValidId(backupId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(backupId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'deviceName', 'checksumSha256', 'schemaVersion',
+                           'archiveFormat', 'archiveData', 'customerCount',
+                           'transactionCount', 'invoiceCount', 'exportedAtMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'deviceName', 'checksumSha256', 'schemaVersion',
+                           'archiveFormat', 'archiveData', 'customerCount',
+                           'transactionCount', 'invoiceCount', 'exportedAtMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCloudBackupSnapshot(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(backupId) &&
+                         isValidCloudBackupSnapshot(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'deviceName', 'checksumSha256', 'schemaVersion',
+                           'archiveFormat', 'archiveData', 'customerCount',
+                           'transactionCount', 'invoiceCount', 'exportedAtMillis', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(backupId);
+      }
+    }
+  }
+}

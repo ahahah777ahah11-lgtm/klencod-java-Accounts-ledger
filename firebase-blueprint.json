@@ -1,0 +1,353 @@
+{
+  "entities": {
+    "UserCloudProfile": {
+      "title": "UserCloudProfile",
+      "description": "Authenticated user cloud sync metadata and summary for Smart Ledger.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID matching request.auth.uid."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email from Google Sign-In."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name."
+        },
+        "storeName": {
+          "type": "string",
+          "description": "Configured business/store name."
+        },
+        "lastSyncedDevice": {
+          "type": "string",
+          "description": "Model/identifier of last device performing cloud sync."
+        },
+        "customerCount": {
+          "type": "integer",
+          "description": "Total synced customer count."
+        },
+        "transactionCount": {
+          "type": "integer",
+          "description": "Total synced transaction count."
+        },
+        "backupChecksum": {
+          "type": "string",
+          "description": "SHA-256 checksum of the latest cloud backup."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "storeName",
+        "lastSyncedDevice",
+        "customerCount",
+        "transactionCount",
+        "backupChecksum",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncedCustomer": {
+      "title": "SyncedCustomer",
+      "description": "Customer ledger profile and live balance synchronized to Firebase Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "localId": {
+          "type": "integer",
+          "description": "Room customer primary key ID."
+        },
+        "accountNumber": {
+          "type": "string",
+          "description": "Customer account number."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Customer full name."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Customer primary phone number."
+        },
+        "altPhone": {
+          "type": "string",
+          "description": "Customer alternative phone number."
+        },
+        "address": {
+          "type": "string",
+          "description": "Customer physical address."
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Customer company or shop name."
+        },
+        "category": {
+          "type": "string",
+          "description": "Customer classification category."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "ARCHIVED"],
+          "description": "Customer status."
+        },
+        "currentBalance": {
+          "type": "number",
+          "description": "Computed outstanding balance."
+        },
+        "totalDebts": {
+          "type": "number",
+          "description": "Total accumulated debts."
+        },
+        "totalPayments": {
+          "type": "number",
+          "description": "Total accumulated payments."
+        },
+        "dueDateMillis": {
+          "type": "integer",
+          "description": "Optional payment due timestamp in epoch millis."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional customer ledger notes."
+        },
+        "optedOutSms": {
+          "type": "boolean",
+          "description": "Whether customer opted out of automated SMS."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "localId",
+        "accountNumber",
+        "fullName",
+        "phone",
+        "altPhone",
+        "address",
+        "companyName",
+        "category",
+        "status",
+        "currentBalance",
+        "totalDebts",
+        "totalPayments",
+        "notes",
+        "optedOutSms",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncedTransaction": {
+      "title": "SyncedTransaction",
+      "description": "Financial transaction synchronized per user to Firebase Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "localId": {
+          "type": "integer",
+          "description": "Room transaction primary key ID."
+        },
+        "customerLocalId": {
+          "type": "integer",
+          "description": "Associated Room customer ID."
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Denormalized customer display name."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "OPENING_BALANCE",
+            "DEBT",
+            "PAYMENT",
+            "ADJUSTMENT_DEBIT",
+            "ADJUSTMENT_CREDIT",
+            "TRANSFER_PAYMENT"
+          ],
+          "description": "Transaction accounting type."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Transaction amount."
+        },
+        "balanceAfter": {
+          "type": "number",
+          "description": "Customer balance immediately after transaction."
+        },
+        "dateMillis": {
+          "type": "integer",
+          "description": "Transaction timestamp in epoch millis."
+        },
+        "description": {
+          "type": "string",
+          "description": "Transaction description."
+        },
+        "referenceNumber": {
+          "type": "string",
+          "description": "Invoice or receipt reference number."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Transaction notes."
+        },
+        "currencyCode": {
+          "type": "string",
+          "description": "ISO currency code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "localId",
+        "customerLocalId",
+        "customerName",
+        "type",
+        "amount",
+        "balanceAfter",
+        "dateMillis",
+        "description",
+        "referenceNumber",
+        "notes",
+        "currencyCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudBackupSnapshot": {
+      "title": "CloudBackupSnapshot",
+      "description": "Compressed multi-device restore snapshot stored securely under the authenticated user's cloud backup collection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Originating device name."
+        },
+        "checksumSha256": {
+          "type": "string",
+          "description": "SHA-256 checksum validating archive integrity."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Backup schema version."
+        },
+        "archiveFormat": {
+          "type": "string",
+          "enum": ["GZIP_BASE64"],
+          "description": "Encoding format of the compressed backup archive."
+        },
+        "archiveData": {
+          "type": "string",
+          "description": "GZIP-compressed Base64 backup archive bytes."
+        },
+        "customerCount": {
+          "type": "integer",
+          "description": "Total customers captured."
+        },
+        "transactionCount": {
+          "type": "integer",
+          "description": "Total transactions captured."
+        },
+        "invoiceCount": {
+          "type": "integer",
+          "description": "Total invoices captured."
+        },
+        "exportedAtMillis": {
+          "type": "integer",
+          "description": "Snapshot generation epoch millis."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "deviceName",
+        "checksumSha256",
+        "schemaVersion",
+        "archiveFormat",
+        "archiveData",
+        "customerCount",
+        "transactionCount",
+        "invoiceCount",
+        "exportedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserCloudProfile"
+      },
+      "description": "Authenticated user's cloud profile and sync metadata."
+    },
+    "/users/{userId}/customers/{customerId}": {
+      "schema": {
+        "$ref": "#/entities/SyncedCustomer"
+      },
+      "description": "Per-user synchronized customer ledger accounts and balances."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": {
+        "$ref": "#/entities/SyncedTransaction"
+      },
+      "description": "Per-user synchronized financial transactions."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": {
+        "$ref": "#/entities/CloudBackupSnapshot"
+      },
+      "description": "Per-user compressed multi-device restore snapshots."
+    }
+  }
+}

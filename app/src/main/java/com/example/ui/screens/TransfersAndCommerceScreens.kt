@@ -1,0 +1,836 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.models.AccountEntity
+import com.example.models.AccountType
+import com.example.models.CustomerStatus
+import com.example.models.InvoiceLineItem
+import com.example.models.PaymentMethod
+import com.example.models.TransferCompany
+import com.example.models.TransferEntity
+import com.example.models.TransferStatus
+import com.example.ui.MainViewModel
+import com.example.ui.components.CustomerSelectorField
+import com.example.ui.components.DatePickerField
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LedgerCard
+import com.example.ui.components.PrimaryActionButton
+import com.example.ui.components.SecondaryActionButton
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.LocalLedgerColors
+import com.example.utils.Formatters
+import com.example.utils.LocalAppStrings
+import java.io.FileOutputStream
+
+@Composable
+fun TransfersScreen(vm: MainViewModel) {
+    val strings = LocalAppStrings.current
+    val semantic = LocalLedgerColors.current
+    val transfers by vm.allTransfers.collectAsStateWithLifecycle()
+    val customers by vm.customerSummaries.collectAsStateWithLifecycle()
+    val accounts by vm.accountsWithBalances.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val currency = vm.currentCurrencySymbol()
+
+    val activeCustomers = remember(customers) { customers.filter { it.customer.status == CustomerStatus.ACTIVE.name } }
+    var statusFilter by remember { mutableStateOf("ALL") }
+    var showAddForm by remember { mutableStateOf(false) }
+
+    var company by remember { mutableStateOf(TransferCompany.AL_NAJM) }
+    var refNum by remember { mutableStateOf("") }
+    var senderName by remember { mutableStateOf("") }
+    var beneficiaryName by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var amountText by remember { mutableStateOf("") }
+    var dateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var linkedCustomerId by remember { mutableStateOf<Long?>(null) }
+    var notes by remember { mutableStateOf("") }
+
+    var confirmTargetTransfer by remember { mutableStateOf<TransferEntity?>(null) }
+    var confirmCustomerId by remember { mutableStateOf<Long?>(null) }
+    var confirmAccountId by remember { mutableStateOf(accounts.firstOrNull()?.account?.id) }
+
+    val filtered = remember(transfers, statusFilter) {
+        if (statusFilter == "ALL") transfers else transfers.filter { it.status == statusFilter }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(strings.incomingTransfers, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                PrimaryActionButton(
+                    text = if (showAddForm) strings.cancel else (if (strings.isArabic) "حوالة جديدة" else "New Transfer"),
+                    icon = Icons.Default.Add,
+                    onClick = { showAddForm = !showAddForm }
+                )
+            }
+        }
+
+        if (showAddForm) {
+            item {
+                LedgerCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(if (strings.isArabic) "شركة التحويل" else "Transfer Company", style = MaterialTheme.typography.labelLarge)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TransferCompany.entries.forEach { tc ->
+                                FilterChip(
+                                    selected = company == tc,
+                                    onClick = { company = tc },
+                                    label = { Text(if (strings.isArabic) tc.labelAr else tc.labelEn) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(refNum, { refNum = it }, label = { Text("${strings.referenceNumber} *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(senderName, { senderName = it }, label = { Text(if (strings.isArabic) "اسم المرسل *" else "Sender Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(beneficiaryName, { beneficiaryName = it }, label = { Text(if (strings.isArabic) "اسم المستفيد" else "Beneficiary Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(phone, { phone = it }, label = { Text(strings.phoneNumber) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(amountText, { amountText = it }, label = { Text("${strings.amount} *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        DatePickerField(strings.date, dateMillis, { dateMillis = it })
+                        CustomerSelectorField(activeCustomers, linkedCustomerId, { linkedCustomerId = it.customer.id }, if (strings.isArabic) "ربط بعميل (اختياري)" else "Link Customer (Optional)")
+                        OutlinedTextField(notes, { notes = it }, label = { Text(strings.notes) }, modifier = Modifier.fillMaxWidth())
+                        PrimaryActionButton(
+                            text = strings.save,
+                            onClick = {
+                                val amt = Formatters.parseAmount(amountText)
+                                when {
+                                    refNum.isBlank() || senderName.isBlank() -> vm.postMessage(if (strings.isArabic) "أدخل الرقم المرجعي واسم المرسل" else "Enter reference and sender")
+                                    amt == null || amt <= 0.0 -> vm.postMessage(if (strings.isArabic) "المبلغ غير صالح" else "Invalid amount")
+                                    else -> vm.addTransfer(
+                                        TransferEntity(
+                                            company = company.name,
+                                            referenceNumber = refNum,
+                                            senderName = senderName,
+                                            beneficiaryName = beneficiaryName,
+                                            phone = phone,
+                                            amount = amt,
+                                            currencyCode = settings.defaultCurrencyCode,
+                                            dateMillis = dateMillis,
+                                            linkedCustomerId = linkedCustomerId,
+                                            notes = notes
+                                        )
+                                    ) {
+                                        showAddForm = false
+                                        refNum = ""; senderName = ""; beneficiaryName = ""; phone = ""; amountText = ""; notes = ""
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("ALL", TransferStatus.PENDING.name, TransferStatus.CONFIRMED.name, TransferStatus.REJECTED.name).forEach { st ->
+                    FilterChip(selected = statusFilter == st, onClick = { statusFilter = st }, label = { Text(st) })
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item { EmptyStateCard(strings.noDataYet, "") }
+        } else {
+            items(filtered, key = { it.id }) { tr ->
+                val companyLabel = TransferCompany.entries.firstOrNull { it.name == tr.company }?.let {
+                    if (strings.isArabic) it.labelAr else it.labelEn
+                } ?: tr.company
+                val stColor = when (tr.status) {
+                    TransferStatus.CONFIRMED.name -> semantic.success
+                    TransferStatus.REJECTED.name -> semantic.danger
+                    else -> semantic.warning
+                }
+                LedgerCard {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("$companyLabel • #${tr.referenceNumber}", fontWeight = FontWeight.Bold)
+                            Text("${tr.senderName} -> ${tr.beneficiaryName.ifBlank { "—" }}", style = MaterialTheme.typography.bodySmall)
+                            Text(Formatters.formatDate(tr.dateMillis, strings.isArabic), style = MaterialTheme.typography.labelSmall)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(Formatters.formatAmount(tr.amount, currency), fontWeight = FontWeight.Bold)
+                            StatusPill(tr.status, stColor, stColor.copy(alpha = 0.14f))
+                        }
+                    }
+                    if (tr.status == TransferStatus.PENDING.name) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PrimaryActionButton(
+                                text = if (strings.isArabic) "تأكيد وتحويل لدفعة" else "Confirm to Payment",
+                                icon = Icons.Default.CheckCircle,
+                                containerColor = semantic.success,
+                                onClick = {
+                                    confirmTargetTransfer = tr
+                                    confirmCustomerId = tr.linkedCustomerId ?: activeCustomers.firstOrNull()?.customer?.id
+                                    confirmAccountId = accounts.firstOrNull()?.account?.id
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SecondaryActionButton(
+                                text = if (strings.isArabic) "رفض" else "Reject",
+                                icon = Icons.Default.Close,
+                                onClick = { vm.rejectTransfer(tr) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    confirmTargetTransfer?.let { transfer ->
+        AlertDialog(
+            onDismissRequest = { confirmTargetTransfer = null },
+            title = { Text(if (strings.isArabic) "تأكيد استلام الحوالة كدفعة" else "Confirm Transfer as Payment") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${transfer.company} #${transfer.referenceNumber} (${Formatters.formatAmount(transfer.amount, currency)})", fontWeight = FontWeight.Bold)
+                    CustomerSelectorField(activeCustomers, confirmCustomerId, { confirmCustomerId = it.customer.id }, if (strings.isArabic) "العميل المستفيد *" else "Customer *")
+                    if (accounts.isNotEmpty()) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            accounts.forEach { acc ->
+                                FilterChip(
+                                    selected = confirmAccountId == acc.account.id,
+                                    onClick = { confirmAccountId = acc.account.id },
+                                    label = { Text(acc.account.name) }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val cid = confirmCustomerId
+                    if (cid != null) {
+                        vm.confirmTransferAsPayment(transfer, cid, confirmAccountId)
+                        confirmTargetTransfer = null
+                    }
+                }) { Text(strings.confirm) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmTargetTransfer = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+}
+
+@Composable
+fun InvoicesScreen(vm: MainViewModel) {
+    val strings = LocalAppStrings.current
+    val semantic = LocalLedgerColors.current
+    val invoices by vm.invoices.collectAsStateWithLifecycle()
+    val customers by vm.customerSummaries.collectAsStateWithLifecycle()
+    val products by vm.products.collectAsStateWithLifecycle()
+    val accounts by vm.accountsWithBalances.collectAsStateWithLifecycle()
+    val currency = vm.currentCurrencySymbol()
+    val activeCustomers = remember(customers) { customers.filter { it.customer.status == CustomerStatus.ACTIVE.name } }
+
+    var showForm by remember { mutableStateOf(false) }
+    var editingInvoiceId by remember { mutableStateOf<Long?>(null) }
+    var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
+    var selectedAccountId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
+    var discountText by remember { mutableStateOf("0") }
+    var taxText by remember { mutableStateOf("0") }
+    var paidText by remember { mutableStateOf("0") }
+    var dueDateMillis by remember { mutableStateOf<Long?>(null) }
+    var notes by remember { mutableStateOf("") }
+    var sendSmsOnSave by remember { mutableStateOf(true) }
+
+    var itemName by remember { mutableStateOf("") }
+    var itemQty by remember { mutableStateOf("1") }
+    var itemPrice by remember { mutableStateOf("") }
+    var selectedProductId by remember { mutableStateOf<Long?>(null) }
+    val lineItems = remember { mutableStateListOf<InvoiceLineItem>() }
+
+    fun resetForm() {
+        editingInvoiceId = null
+        selectedCustomerId = null
+        discountText = "0"
+        taxText = "0"
+        paidText = "0"
+        dueDateMillis = null
+        notes = ""
+        lineItems.clear()
+        itemName = ""
+        itemQty = "1"
+        itemPrice = ""
+        selectedProductId = null
+        sendSmsOnSave = true
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(strings.invoices, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                PrimaryActionButton(
+                    text = if (showForm) strings.cancel else (if (strings.isArabic) "فاتورة جديدة" else "New Invoice"),
+                    icon = Icons.Default.Add,
+                    onClick = {
+                        if (showForm) {
+                            showForm = false
+                            resetForm()
+                        } else {
+                            resetForm()
+                            showForm = true
+                        }
+                    }
+                )
+            }
+        }
+
+        if (showForm) {
+            item {
+                LedgerCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (editingInvoiceId != null) {
+                            Text(
+                                if (strings.isArabic) "تعديل الفاتورة #$editingInvoiceId" else "Editing Invoice #$editingInvoiceId",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        CustomerSelectorField(activeCustomers, selectedCustomerId, { selectedCustomerId = it.customer.id }, if (strings.isArabic) "العميل" else "Customer")
+                        if (products.isNotEmpty()) {
+                            Text(if (strings.isArabic) "اختيار منتج سريع:" else "Quick Pick Product:", style = MaterialTheme.typography.labelMedium)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                products.forEach { p ->
+                                    FilterChip(
+                                        selected = selectedProductId == p.id,
+                                        onClick = {
+                                            selectedProductId = p.id
+                                            itemName = p.name
+                                            itemPrice = p.sellPrice.toString()
+                                        },
+                                        label = { Text("${p.name} (${p.sellPrice})") }
+                                    )
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(itemName, { itemName = it }, label = { Text(if (strings.isArabic) "الصنف" else "Item") }, modifier = Modifier.weight(2f), singleLine = true)
+                            OutlinedTextField(itemQty, { itemQty = it }, label = { Text(if (strings.isArabic) "الكمية" else "Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(itemPrice, { itemPrice = it }, label = { Text(if (strings.isArabic) "السعر" else "Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                        }
+                        SecondaryActionButton(
+                            text = if (strings.isArabic) "إضافة بند للفاتورة" else "Add Line Item",
+                            icon = Icons.Default.Add,
+                            onClick = {
+                                val q = Formatters.parseAmount(itemQty) ?: 0.0
+                                val pr = Formatters.parseAmount(itemPrice) ?: 0.0
+                                if (itemName.isNotBlank() && q > 0 && pr > 0) {
+                                    lineItems.add(InvoiceLineItem(selectedProductId, itemName.trim(), q, pr))
+                                    selectedProductId = null; itemName = ""; itemQty = "1"; itemPrice = ""
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        lineItems.forEachIndexed { idx, li ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("${li.name} (${li.quantity} × ${li.unitPrice}) = ${Formatters.formatAmount(li.lineTotal, currency)}")
+                                TextButton(onClick = { lineItems.removeAt(idx) }) { Text(strings.delete) }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(discountText, { discountText = it }, label = { Text(if (strings.isArabic) "الخصم" else "Discount") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(taxText, { taxText = it }, label = { Text(if (strings.isArabic) "الضريبة" else "Tax") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(paidText, { paidText = it }, label = { Text(if (strings.isArabic) "المدفوع" else "Paid") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                        }
+                        if (accounts.isNotEmpty()) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                accounts.forEach { acc ->
+                                    FilterChip(
+                                        selected = selectedAccountId == acc.account.id,
+                                        onClick = { selectedAccountId = acc.account.id },
+                                        label = { Text(acc.account.name) }
+                                    )
+                                }
+                            }
+                        }
+                        DatePickerField(strings.dueDate, dueDateMillis, { dueDateMillis = it })
+                        OutlinedTextField(notes, { notes = it }, label = { Text(strings.notes) }, modifier = Modifier.fillMaxWidth())
+
+                        val subtotal = lineItems.sumOf { it.lineTotal }
+                        val disc = Formatters.parseAmount(discountText) ?: 0.0
+                        val tx = Formatters.parseAmount(taxText) ?: 0.0
+                        val paidVal = Formatters.parseAmount(paidText) ?: 0.0
+                        val grand = (subtotal - disc + tx).coerceAtLeast(0.0)
+                        val selectedCustSummary = activeCustomers.firstOrNull { it.customer.id == selectedCustomerId }
+                        val previousBal = selectedCustSummary?.currentBalance ?: 0.0
+                        val projectedTotalDue = if (editingInvoiceId == null) {
+                            previousBal + (grand - paidVal)
+                        } else {
+                            val prevInv = invoices.firstOrNull { it.id == editingInvoiceId }
+                            val prevInvNet = if (prevInv != null && prevInv.customerId == selectedCustomerId) prevInv.totalAmount - prevInv.paidAmount else 0.0
+                            previousBal - prevInvNet + (grand - paidVal)
+                        }
+
+                        Text("${if (strings.isArabic) "صافي الفاتورة" else "Invoice Total"}: ${Formatters.formatAmount(grand, currency)}", fontWeight = FontWeight.Bold)
+                        if (selectedCustSummary != null) {
+                            Text(
+                                "${if (strings.isArabic) "إجمالي الرصيد المستحق بعد الفاتورة" else "Projected Total Balance Due"}: ${Formatters.formatAmount(projectedTotalDue, currency)}",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (strings.isArabic) "إرسال رسالة SMS بالفاتورة وإجمالي الرصيد المستحق" else "Send SMS with invoice & total balance due",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(checked = sendSmsOnSave, onCheckedChange = { sendSmsOnSave = it })
+                            }
+                        }
+
+                        PrimaryActionButton(
+                            text = if (editingInvoiceId != null) (if (strings.isArabic) "تحديث الفاتورة" else "Update Invoice") else strings.save,
+                            onClick = {
+                                val cName = activeCustomers.firstOrNull { it.customer.id == selectedCustomerId }?.customer?.fullName ?: "Walk-in"
+                                val editId = editingInvoiceId
+                                if (editId != null) {
+                                    vm.updateInvoice(
+                                        invoiceId = editId,
+                                        customerId = selectedCustomerId,
+                                        customerName = cName,
+                                        items = lineItems.toList(),
+                                        discount = disc,
+                                        tax = tx,
+                                        paidAmount = paidVal,
+                                        dueDateMillis = dueDateMillis,
+                                        notes = notes,
+                                        accountId = selectedAccountId,
+                                        sendSms = sendSmsOnSave
+                                    ) {
+                                        showForm = false
+                                        resetForm()
+                                    }
+                                } else {
+                                    vm.createInvoice(
+                                        customerId = selectedCustomerId,
+                                        customerName = cName,
+                                        items = lineItems.toList(),
+                                        discount = disc,
+                                        tax = tx,
+                                        paidAmount = paidVal,
+                                        dueDateMillis = dueDateMillis,
+                                        notes = notes,
+                                        accountId = selectedAccountId,
+                                        sendSms = sendSmsOnSave
+                                    ) {
+                                        showForm = false
+                                        resetForm()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+
+        if (invoices.isEmpty()) {
+            item { EmptyStateCard(strings.noDataYet, "") }
+        } else {
+            items(invoices, key = { it.id }) { inv ->
+                val color = when (inv.status) {
+                    "PAID" -> semantic.success
+                    "PARTIAL" -> semantic.warning
+                    else -> semantic.danger
+                }
+                LedgerCard {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${inv.invoiceNumber} • ${inv.customerName}", fontWeight = FontWeight.Bold)
+                            Text(Formatters.formatDate(inv.dateMillis, strings.isArabic), style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${if (strings.isArabic) "المدفوع" else "Paid"}: ${Formatters.formatAmount(inv.paidAmount, currency)} | ${if (strings.isArabic) "المتبقي" else "Due"}: ${Formatters.formatAmount((inv.totalAmount - inv.paidAmount).coerceAtLeast(0.0), currency)}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(Formatters.formatAmount(inv.totalAmount, currency), fontWeight = FontWeight.Bold)
+                            StatusPill(inv.status, color, color.copy(alpha = 0.14f))
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        if (inv.customerId != null) {
+                            IconButton(onClick = { vm.sendInvoiceSms(inv.id) }) {
+                                Icon(Icons.Default.Sms, contentDescription = strings.sendSms, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        IconButton(onClick = {
+                            editingInvoiceId = inv.id
+                            selectedCustomerId = inv.customerId
+                            discountText = inv.discount.toString()
+                            taxText = inv.tax.toString()
+                            paidText = inv.paidAmount.toString()
+                            dueDateMillis = inv.dueDateMillis
+                            notes = inv.notes
+                            val decoded = runCatching {
+                                kotlinx.serialization.json.Json.decodeFromString<List<InvoiceLineItem>>(inv.itemsJson)
+                            }.getOrDefault(emptyList())
+                            lineItems.clear()
+                            lineItems.addAll(decoded)
+                            sendSmsOnSave = false
+                            showForm = true
+                        }) {
+                            Icon(Icons.Default.Edit, contentDescription = if (strings.isArabic) "تعديل الفاتورة" else "Edit Invoice", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(onClick = {
+                            val file = vm.pdfGenerator.createTempExportFile("${inv.invoiceNumber}.pdf")
+                            val decodedItems = runCatching {
+                                kotlinx.serialization.json.Json.decodeFromString<List<InvoiceLineItem>>(inv.itemsJson)
+                            }.getOrDefault(emptyList())
+                            val custPhone = customers.firstOrNull { it.customer.id == inv.customerId }?.customer?.phone.orEmpty()
+                            val appSettings = vm.settings.value
+                            FileOutputStream(file).use { out ->
+                                vm.pdfGenerator.exportInvoiceDocumentPdf(
+                                    output = out,
+                                    invoice = inv,
+                                    items = decodedItems,
+                                    customerPhone = custPhone,
+                                    storeName = appSettings.storeName.ifBlank { "Smart Ledger" },
+                                    storePhone = appSettings.contactPhone,
+                                    currencySymbol = currency,
+                                    isArabic = strings.isArabic
+                                )
+                            }
+                            vm.pdfGenerator.shareFile(file, "application/pdf", inv.invoiceNumber)
+                        }) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = strings.exportPdf, tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(onClick = { vm.deleteInvoice(inv.id) }) {
+                            Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = semantic.danger)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VouchersScreen(vm: MainViewModel) {
+    val strings = LocalAppStrings.current
+    val semantic = LocalLedgerColors.current
+    val vouchers by vm.vouchers.collectAsStateWithLifecycle()
+    val customers by vm.customerSummaries.collectAsStateWithLifecycle()
+    val accounts by vm.accountsWithBalances.collectAsStateWithLifecycle()
+    val currency = vm.currentCurrencySymbol()
+    val activeCustomers = remember(customers) { customers.filter { it.customer.status == CustomerStatus.ACTIVE.name } }
+
+    var showForm by remember { mutableStateOf(false) }
+    var voucherType by remember { mutableStateOf("RECEIPT") } // RECEIPT or DISBURSEMENT
+    var partyName by remember { mutableStateOf("") }
+    var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
+    var selectedAccountId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
+    var amountText by remember { mutableStateOf("") }
+    var method by remember { mutableStateOf(PaymentMethod.CASH) }
+    var description by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(strings.vouchers, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                PrimaryActionButton(
+                    text = if (showForm) strings.cancel else (if (strings.isArabic) "سند جديد" else "New Voucher"),
+                    icon = Icons.Default.Add,
+                    onClick = { showForm = !showForm }
+                )
+            }
+        }
+
+        if (showForm) {
+            item {
+                LedgerCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = voucherType == "RECEIPT", onClick = { voucherType = "RECEIPT" }, label = { Text(if (strings.isArabic) "سند قبض" else "Receipt Voucher") })
+                            FilterChip(selected = voucherType == "DISBURSEMENT", onClick = { voucherType = "DISBURSEMENT" }, label = { Text(if (strings.isArabic) "سند صرف" else "Disbursement Voucher") })
+                        }
+                        CustomerSelectorField(activeCustomers, selectedCustomerId, {
+                            selectedCustomerId = it.customer.id
+                            if (partyName.isBlank()) partyName = it.customer.fullName
+                        }, if (strings.isArabic) "ربط بعميل (اختياري)" else "Link Customer (Optional)")
+                        OutlinedTextField(partyName, { partyName = it }, label = { Text(if (strings.isArabic) "اسم الجهة / المستفيد *" else "Party Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(amountText, { amountText = it }, label = { Text("${strings.amount} *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(description, { description = it }, label = { Text(strings.description) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(notes, { notes = it }, label = { Text(strings.notes) }, modifier = Modifier.fillMaxWidth())
+                        PrimaryActionButton(
+                            text = strings.save,
+                            onClick = {
+                                val amt = Formatters.parseAmount(amountText)
+                                when {
+                                    partyName.isBlank() -> vm.postMessage(if (strings.isArabic) "أدخل اسم الجهة" else "Enter party name")
+                                    amt == null || amt <= 0 -> vm.postMessage(if (strings.isArabic) "المبلغ غير صالح" else "Invalid amount")
+                                    else -> vm.createVoucher(voucherType, partyName, selectedCustomerId, selectedAccountId, amt, method.name, description, notes) {
+                                        showForm = false; partyName = ""; amountText = ""; description = ""; notes = ""
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+
+        if (vouchers.isEmpty()) {
+            item { EmptyStateCard(strings.noDataYet, "") }
+        } else {
+            items(vouchers, key = { it.id }) { v ->
+                val isReceipt = v.type == "RECEIPT"
+                LedgerCard {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${v.voucherNumber} • ${v.partyName}", fontWeight = FontWeight.Bold)
+                            Text("${if (isReceipt) (if (strings.isArabic) "سند قبض" else "Receipt") else (if (strings.isArabic) "سند صرف" else "Disbursement")} • ${Formatters.formatDate(v.dateMillis, strings.isArabic)}", style = MaterialTheme.typography.bodySmall)
+                            if (v.description.isNotBlank()) Text(v.description, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                Formatters.formatAmount(v.amount, currency),
+                                color = if (isReceipt) semantic.success else semantic.danger,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(onClick = {
+                                val file = vm.pdfGenerator.createTempExportFile("${v.voucherNumber}.pdf")
+                                FileOutputStream(file).use { out ->
+                                    vm.pdfGenerator.generateReportPdf(
+                                        output = out,
+                                        title = v.voucherNumber,
+                                        subtitle = v.partyName,
+                                        summaryPairs = listOf(
+                                            "Type" to v.type,
+                                            strings.amount to Formatters.formatAmount(v.amount, currency),
+                                            strings.date to Formatters.formatDate(v.dateMillis, strings.isArabic)
+                                        ),
+                                        headers = listOf("Voucher", "Party", "Method", "Amount"),
+                                        rows = listOf(listOf(v.voucherNumber, v.partyName, v.paymentMethod, "${v.amount}")),
+                                        isArabic = strings.isArabic
+                                    )
+                                }
+                                vm.pdfGenerator.shareFile(file, "application/pdf", v.voucherNumber)
+                            }) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = strings.exportPdf, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AccountsScreen(vm: MainViewModel) {
+    val strings = LocalAppStrings.current
+    val semantic = LocalLedgerColors.current
+    val accounts by vm.accountsWithBalances.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val currency = vm.currentCurrencySymbol()
+
+    var name by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf(AccountType.CASH) }
+    var initialBalText by remember { mutableStateOf("0") }
+    var accountNum by remember { mutableStateOf("") }
+
+    var showTransferDialog by remember { mutableStateOf(false) }
+    var fromAccId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
+    var toAccId by remember(accounts) { mutableStateOf(accounts.getOrNull(1)?.account?.id) }
+    var transferAmtText by remember { mutableStateOf("") }
+    var transferNotes by remember { mutableStateOf("") }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(strings.accounts, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                if (accounts.size >= 2) {
+                    SecondaryActionButton(
+                        text = if (strings.isArabic) "تحويل بين الحسابات" else "Transfer",
+                        icon = Icons.Default.SwapHoriz,
+                        onClick = { showTransferDialog = true }
+                    )
+                }
+            }
+        }
+        item {
+            LedgerCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(name, { name = it }, label = { Text(if (strings.isArabic) "اسم الحساب / الصندوق *" else "Account Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AccountType.entries.forEach { t ->
+                            FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.name) })
+                        }
+                    }
+                    OutlinedTextField(initialBalText, { initialBalText = it }, label = { Text(strings.openingBalance) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(accountNum, { accountNum = it }, label = { Text(if (strings.isArabic) "رقم الحساب" else "Account Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    PrimaryActionButton(
+                        text = strings.save,
+                        icon = Icons.Default.Add,
+                        onClick = {
+                            if (name.isBlank()) {
+                                vm.postMessage(if (strings.isArabic) "أدخل اسم الحساب" else "Enter account name")
+                            } else {
+                                vm.saveAccount(
+                                    AccountEntity(
+                                        name = name.trim(),
+                                        type = type.name,
+                                        currencyCode = settings.defaultCurrencyCode,
+                                        initialBalance = Formatters.parseAmount(initialBalText) ?: 0.0,
+                                        accountNumber = accountNum.trim()
+                                    )
+                                )
+                                name = ""; initialBalText = "0"; accountNum = ""
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+        items(accounts, key = { it.account.id }) { awb ->
+            LedgerCard {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text(awb.account.name, fontWeight = FontWeight.Bold)
+                        Text("${awb.account.type} • ${awb.account.currencyCode}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(
+                        Formatters.formatAmount(awb.currentBalance, currency),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (awb.currentBalance >= 0) semantic.success else semantic.danger
+                    )
+                }
+            }
+        }
+    }
+
+    if (showTransferDialog) {
+        AlertDialog(
+            onDismissRequest = { showTransferDialog = false },
+            title = { Text(if (strings.isArabic) "تحويل نقدي بين الحسابات" else "Account-to-Account Transfer") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (strings.isArabic) "من حساب:" else "From Account:", style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        accounts.forEach { acc ->
+                            FilterChip(selected = fromAccId == acc.account.id, onClick = { fromAccId = acc.account.id }, label = { Text(acc.account.name) })
+                        }
+                    }
+                    Text(if (strings.isArabic) "إلى حساب:" else "To Account:", style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        accounts.forEach { acc ->
+                            FilterChip(selected = toAccId == acc.account.id, onClick = { toAccId = acc.account.id }, label = { Text(acc.account.name) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = transferAmtText,
+                        onValueChange = { transferAmtText = it },
+                        label = { Text("${strings.amount} *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = transferNotes,
+                        onValueChange = { transferNotes = it },
+                        label = { Text(strings.notes) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val f = fromAccId
+                    val t = toAccId
+                    val amt = Formatters.parseAmount(transferAmtText)
+                    when {
+                        f == null || t == null -> vm.postMessage(if (strings.isArabic) "اختر الحسابين" else "Select both accounts")
+                        f == t -> vm.postMessage(if (strings.isArabic) "يجب اختيار حسابين مختلفين" else "Accounts must differ")
+                        amt == null || amt <= 0 -> vm.postMessage(if (strings.isArabic) "أدخل مبلغاً صحيحاً" else "Enter valid amount")
+                        else -> vm.transferBetweenAccounts(f, t, amt, transferNotes) {
+                            transferAmtText = ""; transferNotes = ""; showTransferDialog = false
+                        }
+                    }
+                }) { Text(strings.confirm) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTransferDialog = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+}
