@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ocr.OcrDocumentKind
 import com.example.ui.MainViewModel
+import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.PrimaryActionButton
@@ -54,6 +55,7 @@ import com.example.ui.components.SecondaryActionButton
 import com.example.ui.components.StatusPill
 import com.example.ui.navigation.InvoicesRoute
 import com.example.ui.theme.LocalLedgerColors
+import com.example.utils.Formatters
 import com.example.utils.LocalAppStrings
 
 @Composable
@@ -84,9 +86,11 @@ fun OcrScannerScreen(
     }
 
     // Editable invoice review state synced when a new OCR result arrives
+    var merchantName by remember(ocrResult) { mutableStateOf(ocrResult?.invoice?.merchantName.orEmpty()) }
     var partyName by remember(ocrResult) { mutableStateOf(ocrResult?.invoice?.partyName.orEmpty()) }
     var phone by remember(ocrResult) { mutableStateOf(ocrResult?.invoice?.phone.orEmpty()) }
     var invoiceNumber by remember(ocrResult) { mutableStateOf(ocrResult?.invoice?.invoiceNumber.orEmpty()) }
+    var dateMillis by remember(ocrResult) { mutableStateOf(ocrResult?.invoice?.dateMillis) }
     var totalStr by remember(ocrResult) {
         val v = ocrResult?.invoice?.totalAmount ?: 0.0
         mutableStateOf(if (v > 0.0) v.toString() else "")
@@ -98,9 +102,11 @@ fun OcrScannerScreen(
 
     LaunchedEffect(ocrResult) {
         ocrResult?.invoice?.let { inv ->
+            merchantName = inv.merchantName.ifBlank { inv.partyName }
             partyName = inv.partyName
             phone = inv.phone
             invoiceNumber = inv.invoiceNumber
+            dateMillis = inv.dateMillis
             totalStr = if (inv.totalAmount > 0.0) inv.totalAmount.toString() else ""
             paidStr = if (inv.paidAmount > 0.0) inv.paidAmount.toString() else ""
         }
@@ -217,11 +223,24 @@ fun OcrScannerScreen(
                         }
 
                         OutlinedTextField(
+                            value = merchantName,
+                            onValueChange = { merchantName = it },
+                            label = { Text(if (strings.isArabic) "التاجر / المتجر" else "Merchant / Store") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("ocr_merchant_field")
+                        )
+                        OutlinedTextField(
                             value = partyName,
                             onValueChange = { partyName = it },
                             label = { Text(strings.fullName) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("ocr_party_name_field")
+                        )
+                        DatePickerField(
+                            label = strings.date,
+                            selectedMillis = dateMillis,
+                            onDateSelected = { dateMillis = it },
+                            modifier = Modifier.testTag("ocr_date_field")
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
@@ -272,18 +291,31 @@ fun OcrScannerScreen(
                         }
 
                         if (currentOcr.documentKind != OcrDocumentKind.LEDGER_TABLE) {
+                            fun buildEditedOcrInvoice() = currentOcr.invoice.copy(
+                                merchantName = merchantName.trim(),
+                                partyName = partyName.trim().ifBlank { merchantName.trim() },
+                                phone = phone.trim(),
+                                invoiceNumber = invoiceNumber.trim(),
+                                dateMillis = dateMillis,
+                                totalAmount = Formatters.parseAmount(totalStr) ?: currentOcr.invoice.totalAmount,
+                                paidAmount = Formatters.parseAmount(paidStr) ?: currentOcr.invoice.paidAmount
+                            )
+
                             PrimaryActionButton(
+                                text = if (strings.isArabic) "تعبئة في فاتورة جديدة" else "Populate in New Invoice",
+                                icon = Icons.Default.ReceiptLong,
+                                onClick = {
+                                    vm.prepareNewInvoiceFromOcr(buildEditedOcrInvoice(), currentOcr.confidenceNotes)
+                                    onNavigate(InvoicesRoute(openNewForm = true))
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("ocr_populate_invoice_button")
+                            )
+
+                            SecondaryActionButton(
                                 text = if (strings.isArabic) "حفظ كفاتورة في الدفتر" else "Save as Ledger Invoice",
                                 icon = Icons.Default.CheckCircle,
                                 onClick = {
-                                    val edited = currentOcr.invoice.copy(
-                                        partyName = partyName.trim(),
-                                        phone = phone.trim(),
-                                        invoiceNumber = invoiceNumber.trim(),
-                                        totalAmount = totalStr.toDoubleOrNull() ?: currentOcr.invoice.totalAmount,
-                                        paidAmount = paidStr.toDoubleOrNull() ?: currentOcr.invoice.paidAmount
-                                    )
-                                    vm.saveOcrInvoiceToRoom(edited, existingCustomerId = null) {
+                                    vm.saveOcrInvoiceToRoom(buildEditedOcrInvoice(), existingCustomerId = null) {
                                         onNavigate(InvoicesRoute())
                                     }
                                 },

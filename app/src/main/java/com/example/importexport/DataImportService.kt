@@ -173,7 +173,9 @@ class DataImportService(
         }
 
         var resolvedCustomerId = existingCustomerId
-        val party = extracted.partyName.trim().ifBlank { "OCR Customer" }
+        val party = extracted.partyName.trim()
+            .ifBlank { extracted.merchantName.trim() }
+            .ifBlank { "OCR Customer" }
         if (resolvedCustomerId == null) {
             val matches = repository.findSimilarCustomers(party, extracted.phone)
             resolvedCustomerId = matches.firstOrNull()?.id ?: repository.addCustomer(
@@ -212,7 +214,8 @@ class DataImportService(
             notes = buildString {
                 if (extracted.invoiceNumber.isNotBlank()) append("Ref #${extracted.invoiceNumber}. ")
                 append(extracted.notes)
-            }.trim()
+            }.trim(),
+            dateMillis = extracted.dateMillis ?: System.currentTimeMillis()
         )
     }
 }

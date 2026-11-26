@@ -116,6 +116,22 @@ sealed interface CloudUiState<out T> {
     data class Error(val message: String) : CloudUiState<Nothing>
 }
 
+data class InvoiceOcrDraft(
+    val id: Long = System.currentTimeMillis(),
+    val merchantName: String = "",
+    val matchedCustomerId: Long? = null,
+    val dateMillis: Long? = null,
+    val dueDateMillis: Long? = null,
+    val totalAmount: Double = 0.0,
+    val discount: Double = 0.0,
+    val tax: Double = 0.0,
+    val paidAmount: Double = 0.0,
+    val invoiceNumber: String = "",
+    val items: List<InvoiceLineItem> = emptyList(),
+    val notes: String = "",
+    val summaryText: String = ""
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as SmartLedgerApplication
     val repo = app.repository
@@ -409,6 +425,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _ocrStructuredResult = MutableStateFlow<OcrStructuredResult?>(null)
     val ocrStructuredResult: StateFlow<OcrStructuredResult?> = _ocrStructuredResult.asStateFlow()
+
+    private val _pendingInvoiceOcrDraft = MutableStateFlow<InvoiceOcrDraft?>(null)
+    val pendingInvoiceOcrDraft: StateFlow<InvoiceOcrDraft?> = _pendingInvoiceOcrDraft.asStateFlow()
 
     private val _aiImportState = MutableStateFlow<AiImportUiState>(AiImportUiState.Idle)
     val aiImportState: StateFlow<AiImportUiState> = _aiImportState.asStateFlow()
@@ -1031,6 +1050,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         notes: String,
         accountId: Long? = null,
         sendSms: Boolean = true,
+        dateMillis: Long = System.currentTimeMillis(),
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
@@ -1044,7 +1064,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 currencyCode = settings.value.defaultCurrencyCode,
                 dueDateMillis = dueDateMillis,
                 notes = notes,
-                accountId = accountId
+                accountId = accountId,
+                dateMillis = dateMillis
             )
             res.onSuccess { invoiceId ->
                 var smsFeedback = ""
@@ -1072,6 +1093,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         notes: String,
         accountId: Long? = null,
         sendSms: Boolean = false,
+        dateMillis: Long? = null,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
@@ -1086,7 +1108,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 currencyCode = settings.value.defaultCurrencyCode,
                 dueDateMillis = dueDateMillis,
                 notes = notes,
-                accountId = accountId
+                accountId = accountId,
+                dateMillis = dateMillis
             )
             res.onSuccess { updatedId ->
                 var smsFeedback = ""
@@ -1769,6 +1792,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateOcrExtractedInvoice(updated: OcrExtractedInvoice) {
         val current = _ocrStructuredResult.value ?: return
         _ocrStructuredResult.value = current.copy(invoice = updated)
+    }
+
+    fun consumeInvoiceOcrDraft() {
+        _pendingInvoiceOcrDraft.value = null
+    }
+
+    fun scanReceiptForNewInvoice(uri: Uri, resolvedName: String? = null) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val name = resolvedName ?: resolveFileName(app, uri)
+            val res = ocrModule.processImageUri(uri, name)
+            _isBusy.value = false
+            res.onSuccess { ocr ->
+                _ocrStructuredResult.value = ocr
+                lastDocumentPreviewBitmap = ocr.previewBitmap
+                prepareNewInvoiceFromOcr(ocr.invoice, ocr.confidenceNotes)
+                val isAr = settings.value.languageCode != "en"
+                val merchant = ocr.invoice.merchantName.ifBlank { ocr.invoice.partyName }.ifBlank { "—" }
+                val totalStr = if (ocr.invoice.totalAmount > 0.0) {
+                    Formatters.formatAmount(ocr.invoice.totalAmount, currentCurrencySymbol())
+                } else "0"
+                postMessage(
+                    if (isAr) "تمت قراءة الإيصال وتعبئة الفاتورة: $merchant ($totalStr)"
+                    else "Receipt scanned & invoice populated: $merchant ($totalStr)"
+                )
+            }.onFailure { err ->
+                repo.logTechnicalError("scanReceiptForNewInvoice", err.message ?: "Receipt OCR error", err.stackTraceToString())
+                postMessage(err.message ?: "Receipt OCR failed")
+            }
+        }
+    }
+
+    fun prepareNewInvoiceFromOcr(
+        extracted: OcrExtractedInvoice,
+        summaryText: String = ""
+    ) {
+        viewModelScope.launch {
+            val isAr = settings.value.languageCode != "en"
+            val effectiveMerchant = extracted.merchantName.trim()
+                .ifBlank { extracted.partyName.trim() }
+            val partyLookup = extracted.partyName.trim().ifBlank { effectiveMerchant }
+            val matchedCustomer = withContext(Dispatchers.IO) {
+                val matches = repo.findSimilarCustomers(partyLookup, extracted.phone)
+                matches.firstOrNull()?.id
+            }
+
+            val draftTotal = when {
+                extracted.totalAmount > 0.0 -> extracted.totalAmount
+                extracted.items.isNotEmpty() -> (extracted.items.sumOf { it.lineTotal } - extracted.discount + extracted.tax).coerceAtLeast(0.0)
+                else -> extracted.paidAmount
+            }
+
+            val draftItems = if (extracted.items.isNotEmpty()) {
+                extracted.items.map { it.toInvoiceLineItem() }
+            } else if (draftTotal > 0.0) {
+                val computedUnit = (draftTotal + extracted.discount - extracted.tax).coerceAtLeast(draftTotal)
+                val itemLabel = when {
+                    effectiveMerchant.isNotBlank() && extracted.invoiceNumber.isNotBlank() ->
+                        "$effectiveMerchant (#${extracted.invoiceNumber})"
+                    effectiveMerchant.isNotBlank() ->
+                        if (isAr) "مشتريات / فاتورة - $effectiveMerchant" else "Receipt - $effectiveMerchant"
+                    extracted.invoiceNumber.isNotBlank() ->
+                        if (isAr) "إيصال رقم #${extracted.invoiceNumber}" else "Receipt #${extracted.invoiceNumber}"
+                    else -> if (isAr) "إيصال ممسوح ضوئياً" else "Scanned Receipt"
+                }
+                listOf(
+                    InvoiceLineItem(
+                        productId = null,
+                        name = itemLabel,
+                        quantity = 1.0,
+                        unitPrice = computedUnit
+                    )
+                )
+            } else {
+                emptyList()
+            }
+
+            val combinedNotes = buildString {
+                if (effectiveMerchant.isNotBlank()) {
+                    append(if (isAr) "التاجر: $effectiveMerchant" else "Merchant: $effectiveMerchant")
+                }
+                if (extracted.invoiceNumber.isNotBlank()) {
+                    if (isNotEmpty()) append(" • ")
+                    append(if (isAr) "المرجع: #${extracted.invoiceNumber}" else "Ref #${extracted.invoiceNumber}")
+                }
+                if (extracted.notes.isNotBlank()) {
+                    if (isNotEmpty()) append("\n")
+                    append(extracted.notes)
+                }
+            }.trim()
+
+            _pendingInvoiceOcrDraft.value = InvoiceOcrDraft(
+                id = System.nanoTime(),
+                merchantName = effectiveMerchant,
+                matchedCustomerId = matchedCustomer,
+                dateMillis = extracted.dateMillis,
+                dueDateMillis = extracted.dueDateMillis,
+                totalAmount = draftTotal,
+                discount = extracted.discount,
+                tax = extracted.tax,
+                paidAmount = extracted.paidAmount,
+                invoiceNumber = extracted.invoiceNumber,
+                items = draftItems,
+                notes = combinedNotes,
+                summaryText = summaryText
+            )
+        }
     }
 
     fun saveOcrInvoiceToRoom(

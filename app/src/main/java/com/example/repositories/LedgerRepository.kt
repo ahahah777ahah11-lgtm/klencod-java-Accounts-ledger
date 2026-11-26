@@ -948,7 +948,8 @@ class LedgerRepository(private val db: AppDatabase) {
         currencyCode: String,
         dueDateMillis: Long?,
         notes: String,
-        accountId: Long? = null
+        accountId: Long? = null,
+        dateMillis: Long = System.currentTimeMillis()
     ): Result<Long> {
         if (items.isEmpty()) return Result.failure(IllegalArgumentException("Invoice must contain at least one item"))
         if (paidAmount < 0.0 || discount < 0.0 || tax < 0.0) {
@@ -964,6 +965,7 @@ class LedgerRepository(private val db: AppDatabase) {
         return try {
             val id = db.withTransaction {
                 val now = System.currentTimeMillis()
+                val effectiveDate = if (dateMillis > 0L) dateMillis else now
                 val number = "INV-${now.toString().takeLast(6)}"
                 val effectiveAccountId = accountId ?: opsDao.getAllAccountsOnce().firstOrNull { it.isDefault }?.id
                 var createdDebtTxId: Long? = null
@@ -976,7 +978,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     createdDebtTxId = insertDebtInternal(
                         customerId = customerId,
                         amount = total,
-                        dateMillis = now,
+                        dateMillis = effectiveDate,
                         dueDateMillis = dueDateMillis,
                         description = "Invoice $number",
                         notes = notes,
@@ -989,7 +991,7 @@ class LedgerRepository(private val db: AppDatabase) {
                         insertPaymentInternal(
                             customerId = customerId,
                             amount = paidAmount,
-                            dateMillis = now,
+                            dateMillis = effectiveDate,
                             paymentMethod = PaymentMethod.CASH.name,
                             referenceNumber = "$number-PAY",
                             notes = "Invoice payment $number",
@@ -999,6 +1001,9 @@ class LedgerRepository(private val db: AppDatabase) {
                             txType = TransactionType.PAYMENT
                         )
                         stopRemindersIfSettled(customerId)
+                    }
+                    if (effectiveDate < now) {
+                        recalculateCustomerRunningBalancesInternal(customerId)
                     }
                 }
                 items.forEach { item ->
@@ -1028,7 +1033,7 @@ class LedgerRepository(private val db: AppDatabase) {
                         invoiceNumber = number,
                         customerId = customerId,
                         customerName = customerName,
-                        dateMillis = now,
+                        dateMillis = effectiveDate,
                         dueDateMillis = dueDateMillis,
                         subtotal = subtotal,
                         discount = discount,
@@ -1069,7 +1074,8 @@ class LedgerRepository(private val db: AppDatabase) {
         currencyCode: String,
         dueDateMillis: Long?,
         notes: String,
-        accountId: Long? = null
+        accountId: Long? = null,
+        dateMillis: Long? = null
     ): Result<Long> {
         if (items.isEmpty()) return Result.failure(IllegalArgumentException("Invoice must contain at least one item"))
         if (paidAmount < 0.0 || discount < 0.0 || tax < 0.0) {
@@ -1120,6 +1126,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     recalculateCustomerRunningBalancesInternal(old.customerId)
                 }
 
+                val effectiveDate = dateMillis?.takeIf { it > 0L } ?: old.dateMillis
                 // 3. Validate overpayment policy & create fresh ledger debt + payment for updated invoice
                 var newDebtTxId: Long? = null
                 if (customerId != null && total > 0.0) {
@@ -1131,7 +1138,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     newDebtTxId = insertDebtInternal(
                         customerId = customerId,
                         amount = total,
-                        dateMillis = old.dateMillis,
+                        dateMillis = effectiveDate,
                         dueDateMillis = dueDateMillis,
                         description = "Invoice ${old.invoiceNumber}",
                         notes = notes,
@@ -1144,7 +1151,7 @@ class LedgerRepository(private val db: AppDatabase) {
                         insertPaymentInternal(
                             customerId = customerId,
                             amount = paidAmount,
-                            dateMillis = old.dateMillis,
+                            dateMillis = effectiveDate,
                             paymentMethod = PaymentMethod.CASH.name,
                             referenceNumber = "${old.invoiceNumber}-PAY",
                             notes = "Invoice payment ${old.invoiceNumber}",
@@ -1186,6 +1193,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     old.copy(
                         customerId = customerId,
                         customerName = customerName,
+                        dateMillis = effectiveDate,
                         dueDateMillis = dueDateMillis,
                         subtotal = subtotal,
                         discount = discount,

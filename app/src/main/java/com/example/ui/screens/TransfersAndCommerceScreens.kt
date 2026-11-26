@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,13 +18,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.SaveAlt
@@ -35,8 +40,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -291,19 +298,37 @@ fun InvoicesScreen(
     val customers by vm.customerSummaries.collectAsStateWithLifecycle()
     val products by vm.products.collectAsStateWithLifecycle()
     val accounts by vm.accountsWithBalances.collectAsStateWithLifecycle()
+    val pendingOcrDraft by vm.pendingInvoiceOcrDraft.collectAsStateWithLifecycle()
+    val isBusy by vm.isBusy.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
     val activeCustomers = remember(customers) { customers.filter { it.customer.status == CustomerStatus.ACTIVE.name } }
 
     var showForm by remember(initialOpenNewForm) { mutableStateOf(initialOpenNewForm) }
     var editingInvoiceId by remember { mutableStateOf<Long?>(null) }
     var selectedCustomerId by remember(preselectedCustomerId) { mutableStateOf(preselectedCustomerId.takeIf { it > 0L }) }
+    var merchantNameInput by remember { mutableStateOf("") }
     var selectedAccountId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
     var discountText by remember { mutableStateOf("0") }
     var taxText by remember { mutableStateOf("0") }
     var paidText by remember { mutableStateOf("0") }
+    var invoiceDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var dueDateMillis by remember { mutableStateOf<Long?>(null) }
     var notes by remember { mutableStateOf("") }
     var sendSmsOnSave by remember { mutableStateOf(true) }
+    var ocrPrefillBanner by remember { mutableStateOf<String?>(null) }
+    var pendingReceiptCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val receiptCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captured ->
+        val uri = pendingReceiptCameraUri
+        if (captured && uri != null) {
+            vm.scanReceiptForNewInvoice(uri, "receipt_${System.currentTimeMillis()}.jpg")
+        }
+    }
+    val receiptGalleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            vm.scanReceiptForNewInvoice(uri)
+        }
+    }
 
     // Recurring Monthly Invoice Section State
     var showRecurringSection by remember { mutableStateOf(false) }
@@ -352,9 +377,11 @@ fun InvoicesScreen(
     fun resetForm() {
         editingInvoiceId = null
         selectedCustomerId = null
+        merchantNameInput = ""
         discountText = "0"
         taxText = "0"
         paidText = "0"
+        invoiceDateMillis = System.currentTimeMillis()
         dueDateMillis = null
         notes = ""
         lineItems.clear()
@@ -363,6 +390,39 @@ fun InvoicesScreen(
         itemPrice = ""
         selectedProductId = null
         sendSmsOnSave = true
+        ocrPrefillBanner = null
+    }
+
+    LaunchedEffect(pendingOcrDraft) {
+        val draft = pendingOcrDraft ?: return@LaunchedEffect
+        editingInvoiceId = null
+        selectedCustomerId = draft.matchedCustomerId
+        merchantNameInput = draft.merchantName.ifBlank {
+            activeCustomers.firstOrNull { it.customer.id == draft.matchedCustomerId }?.customer?.fullName.orEmpty()
+        }
+        discountText = if (draft.discount > 0.0) draft.discount.toString() else "0"
+        taxText = if (draft.tax > 0.0) draft.tax.toString() else "0"
+        paidText = if (draft.paidAmount > 0.0) draft.paidAmount.toString() else "0"
+        invoiceDateMillis = draft.dateMillis ?: System.currentTimeMillis()
+        dueDateMillis = draft.dueDateMillis
+        notes = draft.notes
+        lineItems.clear()
+        lineItems.addAll(draft.items)
+        itemName = ""
+        itemQty = "1"
+        itemPrice = ""
+        selectedProductId = null
+        sendSmsOnSave = draft.matchedCustomerId != null
+        val merchantLabel = draft.merchantName.ifBlank { "—" }
+        val dateLabel = Formatters.formatDate(invoiceDateMillis, strings.isArabic)
+        val totalLabel = Formatters.formatAmount(draft.totalAmount, currency)
+        ocrPrefillBanner = if (strings.isArabic) {
+            "تم مسح الإيصال بـ ML Kit: $merchantLabel • $dateLabel • $totalLabel"
+        } else {
+            "ML Kit Receipt Parsed: $merchantLabel • $dateLabel • $totalLabel"
+        }
+        showForm = true
+        vm.consumeInvoiceOcrDraft()
     }
 
     LazyColumn(
@@ -383,10 +443,14 @@ fun InvoicesScreen(
                                 resetForm()
                             } else {
                                 resetForm()
-                                if (preselectedCustomerId > 0L) selectedCustomerId = preselectedCustomerId
+                                if (preselectedCustomerId > 0L) {
+                                    selectedCustomerId = preselectedCustomerId
+                                    merchantNameInput = activeCustomers.firstOrNull { it.customer.id == preselectedCustomerId }?.customer?.fullName.orEmpty()
+                                }
                                 showForm = true
                             }
-                        }
+                        },
+                        modifier = Modifier.testTag("invoice_new_toggle_btn")
                     )
                 }
                 SecondaryActionButton(
@@ -542,6 +606,72 @@ fun InvoicesScreen(
             }
         }
 
+        if (showForm && editingInvoiceId == null) {
+            item {
+                // ML Kit Paper Receipt Auto-Populate Card
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.DocumentScanner,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = if (strings.isArabic)
+                                    "مسح إيصال ورقي بـ ML Kit لتعبئة التاريخ والتاجر والمبلغ"
+                                else
+                                    "Scan Paper Receipt (ML Kit) to auto-fill Date, Merchant & Total",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SecondaryActionButton(
+                                text = if (strings.isArabic) "كاميرا" else "Scan Camera",
+                                icon = Icons.Default.CameraAlt,
+                                onClick = {
+                                    val uri = vm.createOcrCameraCaptureUri()
+                                    pendingReceiptCameraUri = uri
+                                    receiptCameraLauncher.launch(uri)
+                                },
+                                modifier = Modifier.weight(1f).testTag("invoice_scan_receipt_camera_btn")
+                            )
+                            SecondaryActionButton(
+                                text = if (strings.isArabic) "المعرض" else "Pick Photo",
+                                icon = Icons.Default.PhotoLibrary,
+                                onClick = {
+                                    receiptGalleryLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).testTag("invoice_scan_receipt_gallery_btn")
+                            )
+                        }
+                        if (isBusy) {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().testTag("invoice_ocr_loading")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (showForm) {
             item {
                 LedgerCard {
@@ -554,7 +684,59 @@ fun InvoicesScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        CustomerSelectorField(activeCustomers, selectedCustomerId, { selectedCustomerId = it.customer.id }, if (strings.isArabic) "العميل" else "Customer")
+
+                        ocrPrefillBanner?.let { banner ->
+                            Surface(
+                                color = semantic.successContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("invoice_ocr_prefill_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = banner,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = semantic.success,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { ocrPrefillBanner = null }) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = strings.cancel,
+                                            tint = semantic.success
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        CustomerSelectorField(
+                            customers = activeCustomers,
+                            selectedCustomerId = selectedCustomerId,
+                            onSelected = {
+                                selectedCustomerId = it.customer.id
+                                if (merchantNameInput.isBlank()) {
+                                    merchantNameInput = it.customer.fullName
+                                }
+                            },
+                            label = if (strings.isArabic) "العميل" else "Customer"
+                        )
+                        OutlinedTextField(
+                            value = merchantNameInput,
+                            onValueChange = { merchantNameInput = it },
+                            label = {
+                                Text(
+                                    if (strings.isArabic) "اسم التاجر / الطرف في الفاتورة"
+                                    else "Merchant / Party Name"
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("invoice_merchant_name_input")
+                        )
                         if (products.isNotEmpty()) {
                             Text(if (strings.isArabic) "اختيار منتج سريع:" else "Quick Pick Product:", style = MaterialTheme.typography.labelMedium)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -611,7 +793,20 @@ fun InvoicesScreen(
                                 }
                             }
                         }
-                        DatePickerField(strings.dueDate, dueDateMillis, { dueDateMillis = it })
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DatePickerField(
+                                label = strings.date,
+                                selectedMillis = invoiceDateMillis,
+                                onDateSelected = { invoiceDateMillis = it },
+                                modifier = Modifier.weight(1f).testTag("invoice_date_field")
+                            )
+                            DatePickerField(
+                                label = strings.dueDate,
+                                selectedMillis = dueDateMillis,
+                                onDateSelected = { dueDateMillis = it },
+                                modifier = Modifier.weight(1f).testTag("invoice_due_date_field")
+                            )
+                        }
                         OutlinedTextField(notes, { notes = it }, label = { Text(strings.notes) }, modifier = Modifier.fillMaxWidth())
 
                         val subtotal = lineItems.sumOf { it.lineTotal }
@@ -654,7 +849,9 @@ fun InvoicesScreen(
                         PrimaryActionButton(
                             text = if (editingInvoiceId != null) (if (strings.isArabic) "تحديث الفاتورة" else "Update Invoice") else strings.save,
                             onClick = {
-                                val cName = activeCustomers.firstOrNull { it.customer.id == selectedCustomerId }?.customer?.fullName ?: "Walk-in"
+                                val cName = merchantNameInput.trim()
+                                    .ifBlank { activeCustomers.firstOrNull { it.customer.id == selectedCustomerId }?.customer?.fullName.orEmpty() }
+                                    .ifBlank { "Walk-in" }
                                 val editId = editingInvoiceId
                                 if (editId != null) {
                                     vm.updateInvoice(
@@ -668,7 +865,8 @@ fun InvoicesScreen(
                                         dueDateMillis = dueDateMillis,
                                         notes = notes,
                                         accountId = selectedAccountId,
-                                        sendSms = sendSmsOnSave
+                                        sendSms = sendSmsOnSave,
+                                        dateMillis = invoiceDateMillis
                                     ) {
                                         showForm = false
                                         resetForm()
@@ -684,14 +882,15 @@ fun InvoicesScreen(
                                         dueDateMillis = dueDateMillis,
                                         notes = notes,
                                         accountId = selectedAccountId,
-                                        sendSms = sendSmsOnSave
+                                        sendSms = sendSmsOnSave,
+                                        dateMillis = invoiceDateMillis
                                     ) {
                                         showForm = false
                                         resetForm()
                                     }
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("invoice_save_button")
                         )
                     }
                 }
@@ -732,11 +931,14 @@ fun InvoicesScreen(
                         IconButton(onClick = {
                             editingInvoiceId = inv.id
                             selectedCustomerId = inv.customerId
+                            merchantNameInput = inv.customerName
                             discountText = inv.discount.toString()
                             taxText = inv.tax.toString()
                             paidText = inv.paidAmount.toString()
+                            invoiceDateMillis = inv.dateMillis
                             dueDateMillis = inv.dueDateMillis
                             notes = inv.notes
+                            ocrPrefillBanner = null
                             val decoded = runCatching {
                                 kotlinx.serialization.json.Json.decodeFromString<List<InvoiceLineItem>>(inv.itemsJson)
                             }.getOrDefault(emptyList())

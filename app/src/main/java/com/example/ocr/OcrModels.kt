@@ -25,6 +25,7 @@ data class OcrStructuredLineItem(
 }
 
 data class OcrExtractedInvoice(
+    val merchantName: String = "",
     val partyName: String = "",
     val phone: String = "",
     val invoiceNumber: String = "",

@@ -381,4 +381,56 @@ class ComprehensiveFeaturesRobolectricTest {
             .performScrollToNode(hasTestTag("category_budget_settings_card"))
         composeRule.onNodeWithTag("category_budget_settings_card").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun `ml kit receipt ocr prefill opens new invoice form and populates merchant, date, and total`() {
+        val verticalScroller = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        composeRule.waitForIdle()
+
+        // Navigate to Invoices via Home shortcut
+        composeRule.onNode(verticalScroller).performScrollToNode(hasTestTag("home_invoices"))
+        composeRule.onNodeWithTag("home_invoices").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Open New Invoice form and verify receipt camera/gallery scan buttons are visible
+        composeRule.onNodeWithTag("invoice_new_toggle_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("invoice_scan_receipt_camera_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("invoice_scan_receipt_gallery_btn").assertIsDisplayed()
+
+        // Run ML Kit structured receipt parser on sample receipt text and populate draft via ViewModel
+        val vm = androidx.lifecycle.ViewModelProvider(composeRule.activity)[com.example.ui.MainViewModel::class.java]
+        val parsed = vm.ocrModule.structureRecognizedText(
+            rawText = """
+                FRESH MARKET BAKERY
+                Receipt #: RM-209
+                Date: 2026-11-22
+                Grand Total: SAR 195.75
+            """.trimIndent(),
+            sourceName = "bakery_receipt.jpg"
+        )
+        vm.prepareNewInvoiceFromOcr(parsed.invoice, parsed.confidenceNotes)
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Thread.sleep(25)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasTestTag("invoice_ocr_prefill_banner"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNode(verticalScroller).performScrollToNode(hasTestTag("invoice_ocr_prefill_banner"))
+        composeRule.onNodeWithTag("invoice_ocr_prefill_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNode(verticalScroller).performScrollToNode(hasTestTag("invoice_merchant_name_input"))
+        composeRule.onNodeWithTag("invoice_merchant_name_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("invoice_merchant_name_input") and hasText("FRESH MARKET BAKERY", substring = true))
+            .assertIsDisplayed()
+        composeRule.onNode(verticalScroller).performScrollToNode(hasTestTag("invoice_save_button"))
+        composeRule.onNodeWithTag("invoice_save_button").performScrollTo().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Thread.sleep(25)
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.invoices.value.any { it.customerName == "FRESH MARKET BAKERY" && kotlin.math.abs(it.totalAmount - 195.75) < 0.01 }
+        }
+    }
 }

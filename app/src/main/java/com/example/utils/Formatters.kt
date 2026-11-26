@@ -118,21 +118,40 @@ object Formatters {
         val normalizedIso = clean
             .replace('T', ' ')
             .replace(Regex("""(\.\d+)?(Z|[+-]\d{2}:?\d{2})$"""), "")
+            .replace(Regex("""\s+"""), " ")
             .trim()
         val patterns = listOf(
-            "yyyy-MM-dd",
-            "yyyy/MM/dd",
-            "dd-MM-yyyy",
-            "dd/MM/yyyy",
-            "MM/dd/yyyy",
-            "dd-MM-yy",
-            "dd/MM/yy",
             "yyyy-MM-dd HH:mm:ss",
             "yyyy-MM-dd HH:mm",
             "yyyy/MM/dd HH:mm:ss",
             "yyyy/MM/dd HH:mm",
+            "dd-MM-yyyy HH:mm:ss",
+            "dd-MM-yyyy HH:mm",
+            "dd/MM/yyyy HH:mm:ss",
+            "dd/MM/yyyy HH:mm",
+            "MM/dd/yyyy HH:mm",
+            "dd-MM-yy HH:mm",
+            "dd/MM/yy HH:mm",
+            "dd MMM yyyy HH:mm:ss",
+            "dd MMM yyyy HH:mm",
+            "d MMM yyyy HH:mm",
+            "MMM dd yyyy HH:mm",
+            "MMM d yyyy HH:mm",
+            "yyyy-MM-dd",
+            "yyyy/MM/dd",
+            "yyyy.MM.dd",
+            "dd-MM-yyyy",
+            "dd/MM/yyyy",
+            "dd.MM.yyyy",
+            "MM/dd/yyyy",
+            "dd-MM-yy",
+            "dd/MM/yy",
             "dd MMM yyyy",
-            "MMM dd yyyy"
+            "d MMM yyyy",
+            "MMM dd yyyy",
+            "MMM d yyyy",
+            "dd MMMM yyyy",
+            "MMMM d yyyy"
         )
         for (p in patterns) {
             try {

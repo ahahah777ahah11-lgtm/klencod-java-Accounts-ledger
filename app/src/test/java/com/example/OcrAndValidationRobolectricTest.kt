@@ -121,6 +121,70 @@ class OcrAndValidationRobolectricTest {
     }
 
     @Test
+    fun `ocr module extracts merchant header, receipt date with timestamp, and grand total while ignoring item count and TRN`(): Unit = runBlocking {
+        val rawPosReceipt = """
+            AL-NOOR SUPERMARKET
+            TRN: 300112233400003
+            Tax Invoice
+            Receipt #: POS-8841
+            Date: 26 Nov 2026 14:22
+            Milk 2L   2   12.00   24.00
+            Olive Oil   1   105.13   105.13
+            Total Items: 3
+            Subtotal: 129.13
+            VAT 15%: 19.37
+            Grand Total: SAR 148.50
+            Cash: 150.00
+            Change: 1.50
+        """.trimIndent()
+
+        val ocr = ocrModule.structureRecognizedText(rawPosReceipt, "pos_receipt.jpg")
+        assertEquals("AL-NOOR SUPERMARKET", ocr.invoice.merchantName)
+        assertEquals("POS-8841", ocr.invoice.invoiceNumber)
+        assertEquals(148.50, ocr.invoice.totalAmount, 0.01)
+        assertEquals(19.37, ocr.invoice.tax, 0.01)
+        assertEquals(150.00, ocr.invoice.paidAmount, 0.01)
+        assertTrue("Expected dateMillis to be parsed from '26 Nov 2026 14:22'", ocr.invoice.dateMillis != null)
+
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = ocr.invoice.dateMillis!! }
+        assertEquals(2026, cal.get(java.util.Calendar.YEAR))
+        assertEquals(java.util.Calendar.NOVEMBER, cal.get(java.util.Calendar.MONTH))
+        assertEquals(26, cal.get(java.util.Calendar.DAY_OF_MONTH))
+
+        val saveRes = dataImportService.saveOcrInvoiceToRoom(ocr.invoice, existingCustomerId = null, currencyCode = "SAR")
+        assertTrue(saveRes.isSuccess)
+        val savedInv = db.operationsDao().getAllInvoicesOnce().first()
+        assertEquals("AL-NOOR SUPERMARKET", savedInv.customerName)
+        assertEquals(ocr.invoice.dateMillis!!, savedInv.dateMillis)
+        assertEquals(148.50, savedInv.totalAmount, 0.01)
+    }
+
+    @Test
+    fun `ocr module extracts bilingual Arabic receipt merchant, date, and final total`(): Unit = runBlocking {
+        val rawArabicReceipt = """
+            فاتورة ضريبية مبسطة
+            المتجر: صيدلية الشفاء الحديثة
+            الرقم الضريبي: 310044556600003
+            التاريخ: 2026/11/20
+            عدد الأصناف: 4
+            المجموع الفرعي: 240.00
+            ضريبة القيمة المضافة: 35.00
+            الإجمالي النهائي: 275.00 ر.س
+        """.trimIndent()
+
+        val ocr = ocrModule.structureRecognizedText(rawArabicReceipt, "ar_receipt.jpg")
+        assertEquals("صيدلية الشفاء الحديثة", ocr.invoice.merchantName)
+        assertEquals(275.0, ocr.invoice.totalAmount, 0.01)
+        assertEquals(35.0, ocr.invoice.tax, 0.01)
+        assertTrue("Expected Arabic receipt dateMillis to be parsed", ocr.invoice.dateMillis != null)
+
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = ocr.invoice.dateMillis!! }
+        assertEquals(2026, cal.get(java.util.Calendar.YEAR))
+        assertEquals(java.util.Calendar.NOVEMBER, cal.get(java.util.Calendar.MONTH))
+        assertEquals(20, cal.get(java.util.Calendar.DAY_OF_MONTH))
+    }
+
+    @Test
     fun `ocr module parses multi-row ledger table and merges safely into Room`(): Unit = runBlocking {
         val rawLedgerSheet = """
             customer_name | phone | amount | transaction_type
