@@ -464,7 +464,7 @@ fun GlobalSearchScreen(
             if (matchedInvoices.isNotEmpty()) {
                 item { Text("${strings.invoices} (${matchedInvoices.size})", fontWeight = FontWeight.Bold) }
                 items(matchedInvoices, key = { "gi_${it.id}" }) { inv ->
-                    LedgerCard(onClick = { onNavigate(InvoicesRoute) }) {
+                    LedgerCard(onClick = { onNavigate(InvoicesRoute()) }) {
                         Text("${inv.invoiceNumber} • ${inv.customerName} • ${Formatters.formatAmount(inv.totalAmount, currency)}")
                     }
                 }

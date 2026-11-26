@@ -19,8 +19,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +53,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.database.AppDatabase
+import com.example.models.CategoryBudgetEntity
 import com.example.models.SmsMethod
 import com.example.security.BiometricAuthHelper
 import com.example.security.BiometricCapabilityStatus
@@ -55,7 +65,9 @@ import com.example.ui.components.StatusPill
 import com.example.ui.navigation.*
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.LocalLedgerColors
+import com.example.utils.Formatters
 import com.example.utils.LocalAppStrings
+import java.util.Calendar
 
 @Composable
 fun SettingsScreen(
@@ -86,12 +98,20 @@ fun SettingsScreen(
     var autoReminders by remember(currentSettings) { mutableStateOf(currentSettings.autoRemindersEnabled) }
 
     val syncPrefs by vm.syncPreferences.collectAsStateWithLifecycle()
+    val categoryBudgets by vm.categoryBudgets.collectAsStateWithLifecycle()
+    val expensesIncome by vm.expensesIncome.collectAsStateWithLifecycle()
+    val currencySymbol = vm.currentCurrencySymbol()
     val biometricStatus = remember(context) { BiometricAuthHelper.checkBiometricStatus(context) }
 
     var pinLockEnabled by remember(currentSettings) { mutableStateOf(currentSettings.pinLockEnabled) }
     var biometricLockEnabled by remember(currentSettings) { mutableStateOf(currentSettings.biometricLockEnabled) }
     var requireBiometricSensitive by remember(syncPrefs) { mutableStateOf(syncPrefs.requireBiometricForSensitiveActions) }
+    var requireBiometricDashboard by remember(syncPrefs) { mutableStateOf(syncPrefs.requireBiometricForDashboard) }
     var newPinInput by remember { mutableStateOf("") }
+
+    var budgetCategory by remember { mutableStateOf("Operating") }
+    var budgetLimitText by remember { mutableStateOf("") }
+    var budgetThresholdText by remember { mutableStateOf("80") }
 
     var permRefreshTick by remember { mutableStateOf(0) }
     val contactsGranted = remember(permRefreshTick) {
@@ -130,6 +150,7 @@ fun SettingsScreen(
     }
     LaunchedEffect(syncPrefs) {
         requireBiometricSensitive = syncPrefs.requireBiometricForSensitiveActions
+        requireBiometricDashboard = syncPrefs.requireBiometricForDashboard
     }
 
     fun persist() {
@@ -327,6 +348,17 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("settings_sensitive_biometric_switch")
                         )
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (strings.isArabic) "طلب البصمة لفتح لوحة التحكم والقوائم المالية" else "Require Biometrics for Dashboard & Statements",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = requireBiometricDashboard,
+                            onCheckedChange = { requireBiometricDashboard = it },
+                            modifier = Modifier.testTag("settings_dashboard_biometric_switch")
+                        )
+                    }
                     OutlinedTextField(
                         value = newPinInput,
                         onValueChange = { newPinInput = it },
@@ -343,12 +375,136 @@ fun SettingsScreen(
                                 pinEnabled = pinLockEnabled,
                                 newPin = newPinInput.ifBlank { null },
                                 biometricEnabled = biometricLockEnabled,
-                                requireBiometricSensitive = requireBiometricSensitive
+                                requireBiometricSensitive = requireBiometricSensitive,
+                                requireBiometricDashboard = requireBiometricDashboard
                             )
                             newPinInput = ""
                         },
                         modifier = Modifier.fillMaxWidth().testTag("save_security_lock_button")
                     )
+                }
+            }
+        }
+
+        // Category Spending Limits & Budget Alerts
+        item {
+            val nowCal = remember { Calendar.getInstance() }
+            val monthSpentByCat = remember(expensesIncome) {
+                val monthStart = (nowCal.clone() as Calendar).apply {
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                expensesIncome
+                    .filter { it.type == "EXPENSE" && it.dateMillis >= monthStart }
+                    .groupBy { it.category.trim().lowercase() }
+                    .mapValues { (_, list) -> list.sumOf { it.amount } }
+            }
+            val presetCategories = remember(expensesIncome) {
+                (listOf("Operating", "Rent", "Utilities", "Salaries", "Supplies", "Marketing", "Transport") +
+                    expensesIncome.filter { it.type == "EXPENSE" }.map { it.category.trim() })
+                    .filter { it.isNotBlank() }
+                    .distinct()
+            }
+
+            LedgerCard(modifier = Modifier.testTag("category_budget_settings_card")) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (strings.isArabic) "حدود الإنفاق الشهرية وتنبيهات الميزانية" else "Category Spending Limits & Budget Alerts",
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (strings.isArabic) "تحديد سقف إنفاق شهري لكل فئة وإرسال إشعار عند الاقتراب أو التجاوز." else "Set monthly expense limits per category and trigger notifications when approaching or exceeding budget.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        presetCategories.forEach { cat ->
+                            FilterChip(
+                                selected = budgetCategory.equals(cat, ignoreCase = true),
+                                onClick = { budgetCategory = cat },
+                                label = { Text(cat) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = budgetCategory,
+                        onValueChange = { budgetCategory = it },
+                        label = { Text(if (strings.isArabic) "فئة المصروف *" else "Expense Category *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("budget_category_input")
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = budgetLimitText,
+                            onValueChange = { budgetLimitText = it },
+                            label = { Text(if (strings.isArabic) "الحد الشهري *" else "Monthly Limit *") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("budget_limit_input")
+                        )
+                        OutlinedTextField(
+                            value = budgetThresholdText,
+                            onValueChange = { budgetThresholdText = it },
+                            label = { Text(if (strings.isArabic) "نسبة التنبيه %" else "Alert at %") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("budget_threshold_input")
+                        )
+                    }
+                    PrimaryActionButton(
+                        text = if (strings.isArabic) "حفظ حد الإنفاق للفئة" else "Save Category Spending Limit",
+                        icon = Icons.Default.Add,
+                        onClick = {
+                            val limit = Formatters.parseAmount(budgetLimitText)
+                            val pct = budgetThresholdText.toIntOrNull()?.coerceIn(10, 100) ?: 80
+                            when {
+                                budgetCategory.isBlank() -> vm.postMessage(if (strings.isArabic) "أدخل اسم الفئة" else "Enter expense category")
+                                limit == null || limit <= 0.0 -> vm.postMessage(if (strings.isArabic) "أدخل حداً شهرياً صالحاً" else "Enter valid monthly limit")
+                                else -> vm.saveCategoryBudget(budgetCategory.trim(), limit, pct) {
+                                    budgetLimitText = ""
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("save_category_budget_btn")
+                    )
+
+                    if (categoryBudgets.isNotEmpty()) {
+                        HorizontalDivider()
+                        categoryBudgets.forEach { b ->
+                            val spent = monthSpentByCat[b.categoryName.trim().lowercase()] ?: 0.0
+                            val ratio = if (b.monthlyLimit > 0.0) (spent / b.monthlyLimit).toFloat().coerceIn(0f, 1f) else 0f
+                            val pct = if (b.monthlyLimit > 0.0) (spent / b.monthlyLimit * 100.0) else 0.0
+                            val barColor = when {
+                                pct >= 100.0 -> semantic.danger
+                                pct >= b.warningThresholdPct -> semantic.warning
+                                else -> semantic.success
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${b.categoryName} (${b.warningThresholdPct}%)", fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "${Formatters.formatAmount(spent, currencySymbol)} / ${Formatters.formatAmount(b.monthlyLimit, currencySymbol)} (${pct.toInt()}%)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = barColor
+                                        )
+                                    }
+                                    IconButton(onClick = { vm.deleteCategoryBudget(b.id) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = semantic.danger)
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { ratio },
+                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                                    color = barColor,
+                                    trackColor = barColor.copy(alpha = 0.14f)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -398,7 +554,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(if (strings.isArabic) "17. معلومات التطبيق وقاعدة البيانات" else "17. Database & App Information", fontWeight = FontWeight.Bold)
                     Text("${strings.totalCustomers}: ${customers.size} | ${strings.transactionHistory}: ${transactions.size}")
-                    Text("SQLite DB Size: ${dbFileSizeKb} KB (Schema v2)")
+                    Text("SQLite DB Size: ${dbFileSizeKb} KB (Schema v3)")
                     Text("Package: ${BuildConfig.APPLICATION_ID}")
                     Text("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                 }

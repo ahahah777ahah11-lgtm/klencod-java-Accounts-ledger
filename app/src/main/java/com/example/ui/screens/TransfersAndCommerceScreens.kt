@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,11 +25,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +49,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -49,11 +58,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.models.AccountEntity
 import com.example.models.AccountType
 import com.example.models.CustomerStatus
+import com.example.models.InvoiceEntity
 import com.example.models.InvoiceLineItem
 import com.example.models.PaymentMethod
+import com.example.models.RecurringInvoiceEntity
 import com.example.models.TransferCompany
 import com.example.models.TransferEntity
 import com.example.models.TransferStatus
+import com.example.models.VoucherEntity
 import com.example.ui.MainViewModel
 import com.example.ui.components.CustomerSelectorField
 import com.example.ui.components.DatePickerField
@@ -266,19 +278,25 @@ fun TransfersScreen(vm: MainViewModel) {
 }
 
 @Composable
-fun InvoicesScreen(vm: MainViewModel) {
+fun InvoicesScreen(
+    vm: MainViewModel,
+    preselectedCustomerId: Long = -1L,
+    initialOpenNewForm: Boolean = false
+) {
     val strings = LocalAppStrings.current
     val semantic = LocalLedgerColors.current
+    val context = LocalContext.current
     val invoices by vm.invoices.collectAsStateWithLifecycle()
+    val recurringInvoices by vm.recurringInvoices.collectAsStateWithLifecycle()
     val customers by vm.customerSummaries.collectAsStateWithLifecycle()
     val products by vm.products.collectAsStateWithLifecycle()
     val accounts by vm.accountsWithBalances.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
     val activeCustomers = remember(customers) { customers.filter { it.customer.status == CustomerStatus.ACTIVE.name } }
 
-    var showForm by remember { mutableStateOf(false) }
+    var showForm by remember(initialOpenNewForm) { mutableStateOf(initialOpenNewForm) }
     var editingInvoiceId by remember { mutableStateOf<Long?>(null) }
-    var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
+    var selectedCustomerId by remember(preselectedCustomerId) { mutableStateOf(preselectedCustomerId.takeIf { it > 0L }) }
     var selectedAccountId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
     var discountText by remember { mutableStateOf("0") }
     var taxText by remember { mutableStateOf("0") }
@@ -286,6 +304,44 @@ fun InvoicesScreen(vm: MainViewModel) {
     var dueDateMillis by remember { mutableStateOf<Long?>(null) }
     var notes by remember { mutableStateOf("") }
     var sendSmsOnSave by remember { mutableStateOf(true) }
+
+    // Recurring Monthly Invoice Section State
+    var showRecurringSection by remember { mutableStateOf(false) }
+    var recTitle by remember { mutableStateOf("") }
+    var recCustomerId by remember(preselectedCustomerId) { mutableStateOf(preselectedCustomerId.takeIf { it > 0L }) }
+    var recDayText by remember { mutableStateOf("1") }
+    var recItemName by remember { mutableStateOf("") }
+    var recItemQty by remember { mutableStateOf("1") }
+    var recItemPrice by remember { mutableStateOf("") }
+    var recNotes by remember { mutableStateOf("") }
+
+    var pendingSavePdfInvoice by remember { mutableStateOf<InvoiceEntity?>(null) }
+    val saveInvoicePdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri: Uri? ->
+        val inv = pendingSavePdfInvoice
+        pendingSavePdfInvoice = null
+        if (uri != null && inv != null) {
+            val decodedItems = runCatching {
+                kotlinx.serialization.json.Json.decodeFromString<List<InvoiceLineItem>>(inv.itemsJson)
+            }.getOrDefault(emptyList())
+            val custPhone = customers.firstOrNull { it.customer.id == inv.customerId }?.customer?.phone.orEmpty()
+            val appSettings = vm.settings.value
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                vm.pdfGenerator.exportInvoiceDocumentPdf(
+                    output = out,
+                    invoice = inv,
+                    items = decodedItems,
+                    customerPhone = custPhone,
+                    storeName = appSettings.storeName.ifBlank { "Smart Ledger" },
+                    storePhone = appSettings.contactPhone,
+                    currencySymbol = currency,
+                    isArabic = strings.isArabic
+                )
+            }
+            vm.postMessage(if (strings.isArabic) "تم حفظ الفاتورة بصيغة PDF" else "Invoice PDF saved to device")
+        }
+    }
 
     var itemName by remember { mutableStateOf("") }
     var itemQty by remember { mutableStateOf("1") }
@@ -315,21 +371,174 @@ fun InvoicesScreen(vm: MainViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(strings.invoices, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                PrimaryActionButton(
-                    text = if (showForm) strings.cancel else (if (strings.isArabic) "فاتورة جديدة" else "New Invoice"),
-                    icon = Icons.Default.Add,
-                    onClick = {
-                        if (showForm) {
-                            showForm = false
-                            resetForm()
-                        } else {
-                            resetForm()
-                            showForm = true
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(strings.invoices, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    PrimaryActionButton(
+                        text = if (showForm) strings.cancel else (if (strings.isArabic) "فاتورة جديدة" else "New Invoice"),
+                        icon = Icons.Default.Add,
+                        onClick = {
+                            if (showForm) {
+                                showForm = false
+                                resetForm()
+                            } else {
+                                resetForm()
+                                if (preselectedCustomerId > 0L) selectedCustomerId = preselectedCustomerId
+                                showForm = true
+                            }
+                        }
+                    )
+                }
+                SecondaryActionButton(
+                    text = if (strings.isArabic) "الفواتير الدورية الشهرية (${recurringInvoices.size})" else "Monthly Recurring Invoices (${recurringInvoices.size})",
+                    icon = Icons.Default.Repeat,
+                    onClick = { showRecurringSection = !showRecurringSection },
+                    modifier = Modifier.fillMaxWidth().testTag("recurring_invoices_toggle_btn")
+                )
+            }
+        }
+
+        if (showRecurringSection) {
+            item {
+                LedgerCard(modifier = Modifier.testTag("recurring_invoices_card")) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            if (strings.isArabic) "جدولة الفواتير الدورية الشهرية (WorkManager)" else "Schedule Monthly Recurring Invoices",
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            if (strings.isArabic) "تُصدر تلقائياً في اليوم المحدد من كل شهر (مع مطابقة الأيام لنهاية الشهر)." else "Automatically generates monthly invoices on your chosen day of month via WorkManager.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = recTitle,
+                            onValueChange = { recTitle = it },
+                            label = { Text(if (strings.isArabic) "عنوان الاشتراك / الفاتورة *" else "Schedule Title *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("recurring_title_input")
+                        )
+                        CustomerSelectorField(
+                            activeCustomers,
+                            recCustomerId,
+                            { recCustomerId = it.customer.id },
+                            if (strings.isArabic) "العميل *" else "Customer *"
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = recDayText,
+                                onValueChange = { recDayText = it },
+                                label = { Text(if (strings.isArabic) "يوم الشهر (1-31)" else "Day of Month (1-31)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("recurring_day_input")
+                            )
+                            OutlinedTextField(
+                                value = recItemPrice,
+                                onValueChange = { recItemPrice = it },
+                                label = { Text(if (strings.isArabic) "المبلغ / السعر *" else "Unit Price *") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("recurring_price_input")
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = recItemName,
+                                onValueChange = { recItemName = it },
+                                label = { Text(if (strings.isArabic) "البند / الخدمة" else "Service / Item") },
+                                singleLine = true,
+                                modifier = Modifier.weight(2f)
+                            )
+                            OutlinedTextField(
+                                value = recItemQty,
+                                onValueChange = { recItemQty = it },
+                                label = { Text(if (strings.isArabic) "الكمية" else "Qty") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = recNotes,
+                            onValueChange = { recNotes = it },
+                            label = { Text(strings.notes) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PrimaryActionButton(
+                                text = if (strings.isArabic) "حفظ الجدول الشهري" else "Save Monthly Schedule",
+                                icon = Icons.Default.Add,
+                                onClick = {
+                                    val day = recDayText.toIntOrNull()?.coerceIn(1, 31) ?: 1
+                                    val price = Formatters.parseAmount(recItemPrice) ?: 0.0
+                                    val qty = Formatters.parseAmount(recItemQty) ?: 1.0
+                                    val cName = activeCustomers.firstOrNull { it.customer.id == recCustomerId }?.customer?.fullName ?: "Customer"
+                                    val itemTitle = recItemName.trim().ifBlank { recTitle.trim() }
+                                    when {
+                                        recTitle.isBlank() -> vm.postMessage(if (strings.isArabic) "أدخل عنوان الجدول" else "Enter schedule title")
+                                        recCustomerId == null -> vm.postMessage(if (strings.isArabic) "اختر العميل" else "Select customer")
+                                        price <= 0.0 -> vm.postMessage(if (strings.isArabic) "أدخل مبلغاً أكبر من صفر" else "Enter price > 0")
+                                        else -> vm.saveRecurringInvoice(
+                                            title = recTitle.trim(),
+                                            customerId = recCustomerId,
+                                            customerName = cName,
+                                            dayOfMonth = day,
+                                            items = listOf(InvoiceLineItem(null, itemTitle, qty, price)),
+                                            discount = 0.0,
+                                            tax = 0.0,
+                                            notes = recNotes.trim()
+                                        ) {
+                                            recTitle = ""; recItemName = ""; recItemPrice = ""; recNotes = ""
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).testTag("save_recurring_invoice_btn")
+                            )
+                            SecondaryActionButton(
+                                text = if (strings.isArabic) "فحص وإصدار الآن" else "Run Check Now",
+                                onClick = { vm.runRecurringInvoicesNow() },
+                                modifier = Modifier.weight(1f).testTag("run_recurring_now_btn")
+                            )
+                        }
+
+                        if (recurringInvoices.isNotEmpty()) {
+                            HorizontalDivider()
+                            recurringInvoices.forEach { rec ->
+                                val recItems = remember(rec.itemsJson) {
+                                    runCatching {
+                                        kotlinx.serialization.json.Json.decodeFromString<List<InvoiceLineItem>>(rec.itemsJson)
+                                    }.getOrDefault(emptyList())
+                                }
+                                val recTotal = (recItems.sumOf { it.lineTotal } - rec.discount + rec.tax).coerceAtLeast(0.0)
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${rec.title} • ${rec.customerName}", fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "${if (strings.isArabic) "يوم" else "Day"} ${rec.dayOfMonth} • ${Formatters.formatAmount(recTotal, currency)}${if (rec.lastGeneratedMonthKey.isNotBlank()) " • ${rec.lastGeneratedMonthKey}" else ""}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Switch(
+                                            checked = rec.enabled,
+                                            onCheckedChange = { vm.toggleRecurringInvoice(rec.id, it) }
+                                        )
+                                        IconButton(onClick = { vm.deleteRecurringInvoice(rec.id) }) {
+                                            Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = semantic.danger)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                )
+                }
             }
         }
 
@@ -539,6 +748,12 @@ fun InvoicesScreen(vm: MainViewModel) {
                             Icon(Icons.Default.Edit, contentDescription = if (strings.isArabic) "تعديل الفاتورة" else "Edit Invoice", tint = MaterialTheme.colorScheme.primary)
                         }
                         IconButton(onClick = {
+                            pendingSavePdfInvoice = inv
+                            saveInvoicePdfLauncher.launch("${inv.invoiceNumber}.pdf")
+                        }) {
+                            Icon(Icons.Default.SaveAlt, contentDescription = if (strings.isArabic) "حفظ PDF" else "Save PDF", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(onClick = {
                             val file = vm.pdfGenerator.createTempExportFile("${inv.invoiceNumber}.pdf")
                             val decodedItems = runCatching {
                                 kotlinx.serialization.json.Json.decodeFromString<List<InvoiceLineItem>>(inv.itemsJson)
@@ -572,24 +787,66 @@ fun InvoicesScreen(vm: MainViewModel) {
 }
 
 @Composable
-fun VouchersScreen(vm: MainViewModel) {
+fun VouchersScreen(
+    vm: MainViewModel,
+    preselectedCustomerId: Long = -1L,
+    initialVoucherType: String = "RECEIPT",
+    initialOpenNewForm: Boolean = false
+) {
     val strings = LocalAppStrings.current
     val semantic = LocalLedgerColors.current
+    val context = LocalContext.current
     val vouchers by vm.vouchers.collectAsStateWithLifecycle()
     val customers by vm.customerSummaries.collectAsStateWithLifecycle()
     val accounts by vm.accountsWithBalances.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
     val activeCustomers = remember(customers) { customers.filter { it.customer.status == CustomerStatus.ACTIVE.name } }
 
-    var showForm by remember { mutableStateOf(false) }
-    var voucherType by remember { mutableStateOf("RECEIPT") } // RECEIPT or DISBURSEMENT
+    var showForm by remember(initialOpenNewForm) { mutableStateOf(initialOpenNewForm) }
+    var voucherType by remember(initialVoucherType) { mutableStateOf(initialVoucherType) } // RECEIPT or DISBURSEMENT
     var partyName by remember { mutableStateOf("") }
-    var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
+    var selectedCustomerId by remember(preselectedCustomerId) { mutableStateOf(preselectedCustomerId.takeIf { it > 0L }) }
     var selectedAccountId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
     var amountText by remember { mutableStateOf("") }
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var description by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+
+    LaunchedEffect(preselectedCustomerId, activeCustomers) {
+        if (preselectedCustomerId > 0L) {
+            selectedCustomerId = preselectedCustomerId
+            val matched = activeCustomers.firstOrNull { it.customer.id == preselectedCustomerId }
+            if (matched != null && partyName.isBlank()) {
+                partyName = matched.customer.fullName
+            }
+        }
+    }
+
+    var pendingSavePdfVoucher by remember { mutableStateOf<VoucherEntity?>(null) }
+    val saveVoucherPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri: Uri? ->
+        val v = pendingSavePdfVoucher
+        pendingSavePdfVoucher = null
+        if (uri != null && v != null) {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                vm.pdfGenerator.generateReportPdf(
+                    output = out,
+                    title = v.voucherNumber,
+                    subtitle = v.partyName,
+                    summaryPairs = listOf(
+                        "Type" to v.type,
+                        strings.amount to Formatters.formatAmount(v.amount, currency),
+                        strings.date to Formatters.formatDate(v.dateMillis, strings.isArabic)
+                    ),
+                    headers = listOf("Voucher", "Party", "Method", "Amount"),
+                    rows = listOf(listOf(v.voucherNumber, v.partyName, v.paymentMethod, "${v.amount}")),
+                    isArabic = strings.isArabic
+                )
+            }
+            vm.postMessage(if (strings.isArabic) "تم حفظ السند بصيغة PDF" else "Voucher PDF saved")
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -660,6 +917,12 @@ fun VouchersScreen(vm: MainViewModel) {
                                 color = if (isReceipt) semantic.success else semantic.danger,
                                 fontWeight = FontWeight.Bold
                             )
+                            IconButton(onClick = {
+                                pendingSavePdfVoucher = v
+                                saveVoucherPdfLauncher.launch("${v.voucherNumber}.pdf")
+                            }) {
+                                Icon(Icons.Default.SaveAlt, contentDescription = if (strings.isArabic) "حفظ PDF" else "Save PDF", tint = MaterialTheme.colorScheme.primary)
+                            }
                             IconButton(onClick = {
                                 val file = vm.pdfGenerator.createTempExportFile("${v.voucherNumber}.pdf")
                                 FileOutputStream(file).use { out ->

@@ -2,6 +2,9 @@ package com.example.cloud
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -29,6 +32,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.google.android.gms.common.api.ApiException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -47,9 +51,76 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
+
+tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 object GoogleAuthHelper {
     private const val TAG = "Auth"
+
+    fun getApkSha1Fingerprint(context: Context): String {
+        return runCatching {
+            val pm = context.packageManager
+            val pkgName = context.packageName
+            @Suppress("DEPRECATION")
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo
+                if (signingInfo?.hasMultipleSigners() == true) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo?.signingCertificateHistory
+                }
+            } else {
+                pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES).signatures
+            }
+            val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return@runCatching "unavailable"
+            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+            digest.joinToString(":") { "%02X".format(it) }
+        }.getOrDefault("unavailable")
+    }
+
+    fun isUnregisteredApiConsoleError(throwable: Throwable): Boolean {
+        val chain = generateSequence(throwable) { it.cause }.toList()
+        for (item in chain) {
+            if (item is ApiException && (item.statusCode == 8 || item.statusCode == 10)) {
+                val msg = item.message.orEmpty()
+                if (msg.contains("UNREGISTERED_ON_API_CONSOLE", ignoreCase = true) ||
+                    msg.contains("10:") ||
+                    item.statusCode == 8
+                ) {
+                    return true
+                }
+            }
+            val msg = item.message.orEmpty()
+            if (msg.contains("UNREGISTERED_ON_API_CONSOLE", ignoreCase = true) ||
+                msg.contains("[8]:8") ||
+                msg.contains("status=8")
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun formatGoogleAuthError(context: Context, throwable: Throwable, isArabic: Boolean = false): String {
+        if (isUnregisteredApiConsoleError(throwable)) {
+            val sha1 = getApkSha1Fingerprint(context)
+            val pkg = context.packageName
+            return if (isArabic) {
+                "تعذر توثيق Google OAuth: بصمة التطبيق غير مسجلة في API Console ($pkg • SHA-1: $sha1). يرجى تسجيل بصمة SHA-1 في Firebase/Google Cloud OAuth."
+            } else {
+                "Google OAuth client is not registered in API Console for this build ($pkg • SHA-1: $sha1). Add this SHA-1 fingerprint to your Firebase / Google Cloud Android OAuth client."
+            }
+        }
+        return throwable.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: throwable.message?.takeIf { it.isNotBlank() }
+            ?: if (isArabic) "فشل التحقق من حساب Google" else "Google authentication failed"
+    }
 
     fun authStateFlow(auth: FirebaseAuth = Firebase.auth): Flow<FirebaseUser?> = callbackFlow {
         trySend(auth.currentUser)
@@ -87,7 +158,8 @@ object GoogleAuthHelper {
             .build()
         scope.launch {
             try {
-                val cred = credentialManager.getCredential(context, request).credential
+                val targetContext = context.findActivity() ?: context
+                val cred = credentialManager.getCredential(targetContext, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                     Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -117,6 +189,11 @@ object GoogleAuthHelper {
             onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
             return
         }
+        val activity = context.findActivity()
+        if (activity == null) {
+            onAuthError("Google Sign-In requires an active screen (Activity context unavailable).")
+            return
+        }
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)
@@ -124,7 +201,7 @@ object GoogleAuthHelper {
 
         scope.launch {
             try {
-                val cred = credentialManager.getCredential(context as Activity, request).credential
+                val cred = credentialManager.getCredential(activity, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                     Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -139,7 +216,7 @@ object GoogleAuthHelper {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Google Sign-In failed", e)
-                onAuthError(e.localizedMessage ?: "Sign in failed")
+                onAuthError(formatGoogleAuthError(activity, e))
             }
         }
     }

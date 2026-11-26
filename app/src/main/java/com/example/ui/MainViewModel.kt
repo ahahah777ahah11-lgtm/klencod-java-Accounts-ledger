@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Context
@@ -42,6 +43,7 @@ import com.example.models.BackupRestoreResult
 import com.example.models.BatchItemStatus
 import com.example.models.BatchStatus
 import com.example.models.CardStyleOption
+import com.example.models.CategoryBudgetEntity
 import com.example.models.CurrencyEntity
 import com.example.models.CustomerEntity
 import com.example.models.CustomerFilter
@@ -63,6 +65,7 @@ import com.example.models.NotificationItemEntity
 import com.example.models.NotificationPreferenceEntity
 import com.example.models.NotificationType
 import com.example.models.ProductEntity
+import com.example.models.RecurringInvoiceEntity
 import com.example.models.ReminderEntity
 import com.example.models.ReminderEvaluation
 import com.example.models.ReminderPhase
@@ -86,6 +89,7 @@ import com.example.reports.ReportingDashboardState
 import com.example.sms.SmsTemplateEngine
 import com.example.utils.Formatters
 import com.example.workers.OverdueReminderWorker
+import com.example.workers.RecurringInvoiceWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -246,6 +250,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val expensesIncome: StateFlow<List<ExpenseIncomeEntity>> = repo.allExpensesIncomeFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val categoryBudgets: StateFlow<List<CategoryBudgetEntity>> = repo.categoryBudgetsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val recurringInvoices: StateFlow<List<RecurringInvoiceEntity>> = repo.recurringInvoicesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _reportingMonthsWindow = MutableStateFlow(6)
@@ -541,7 +551,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pinEnabled: Boolean,
         newPin: String?,
         biometricEnabled: Boolean,
-        requireBiometricSensitive: Boolean
+        requireBiometricSensitive: Boolean,
+        requireBiometricDashboard: Boolean = syncPreferences.value.requireBiometricForDashboard
     ) {
         val hash = if (!newPin.isNullOrBlank()) Formatters.sha256Hex(newPin) else settings.value.pinCodeHash
         if (pinEnabled && hash.isBlank()) {
@@ -556,7 +567,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         )
         viewModelScope.launch {
-            syncPrefsStore.updateBackupAutomation(requireBiometricSensitive = requireBiometricSensitive)
+            syncPrefsStore.updateBackupAutomation(
+                requireBiometricSensitive = requireBiometricSensitive,
+                requireBiometricDashboard = requireBiometricDashboard
+            )
         }
         postMessage(if (settings.value.languageCode != "en") "تم تحديث إعدادات الأمان والبصمة" else "Security & Biometric lock updated")
     }
@@ -913,6 +927,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         referenceNumber: String,
         notes: String,
         accountId: Long?,
+        issueReceiptBond: Boolean = false,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
@@ -926,11 +941,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 referenceNumber = referenceNumber,
                 notes = notes,
                 currencyCode = settings.value.defaultCurrencyCode,
-                accountId = accountId
+                accountId = accountId,
+                issueReceiptBond = issueReceiptBond
             )
             _isBusy.value = false
             res.onSuccess {
-                postMessage(if (settings.value.languageCode != "en") "تم تسجيل الدفعة بنجاح" else "Payment recorded")
+                val msg = if (settings.value.languageCode != "en") {
+                    if (issueReceiptBond) "تم تسجيل الدفعة وإصدار سند قبض رسمي بنجاح" else "تم تسجيل الدفعة بنجاح"
+                } else {
+                    if (issueReceiptBond) "Payment recorded & official receipt bond issued" else "Payment recorded"
+                }
+                postMessage(msg)
                 onSuccess()
             }.onFailure { err ->
                 postMessage(err.message ?: "Error recording payment")
@@ -1279,9 +1300,132 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveExpenseIncome(item: ExpenseIncomeEntity) {
         viewModelScope.launch {
-            repo.saveExpenseIncome(item)
-                .onSuccess { postMessage(if (settings.value.languageCode != "en") "تم الحفظ بنجاح" else "Saved") }
+            repo.saveExpenseIncomeWithBudgetCheck(item)
+                .onSuccess { (_, alert) ->
+                    if (alert != null) {
+                        val s = settings.value
+                        val pref = notificationPreferences.value.firstOrNull { it.type == alert.notificationType.name }
+                        NotificationHelper.showTypedNotification(
+                            context = app,
+                            type = alert.notificationType,
+                            title = alert.title,
+                            body = alert.body,
+                            preference = pref,
+                            settings = s,
+                            targetRoute = "SETTINGS"
+                        )
+                        postMessage("${alert.title}: ${alert.body}")
+                    } else {
+                        postMessage(if (settings.value.languageCode != "en") "تم الحفظ بنجاح" else "Saved")
+                    }
+                }
                 .onFailure { postMessage(it.message ?: "Error") }
+        }
+    }
+
+    fun saveCategoryBudget(
+        categoryName: String,
+        monthlyLimit: Double,
+        warningThresholdPct: Int,
+        enabled: Boolean = true,
+        existingId: Long = 0L,
+        onSaved: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repo.saveCategoryBudget(
+                categoryName = categoryName,
+                monthlyLimit = monthlyLimit,
+                warningThresholdPct = warningThresholdPct,
+                enabled = enabled,
+                existingId = existingId
+            ).onSuccess { (_, alert) ->
+                if (alert != null) {
+                    val s = settings.value
+                    val pref = notificationPreferences.value.firstOrNull { it.type == alert.notificationType.name }
+                    NotificationHelper.showTypedNotification(
+                        context = app,
+                        type = alert.notificationType,
+                        title = alert.title,
+                        body = alert.body,
+                        preference = pref,
+                        settings = s,
+                        targetRoute = "SETTINGS"
+                    )
+                    postMessage(alert.title)
+                } else {
+                    postMessage(if (settings.value.languageCode != "en") "تم حفظ حد الإنفاق للفئة" else "Category spending limit saved")
+                }
+                onSaved()
+            }.onFailure { postMessage(it.message ?: "Error saving budget limit") }
+        }
+    }
+
+    fun deleteCategoryBudget(id: Long) {
+        viewModelScope.launch {
+            repo.deleteCategoryBudget(id)
+            postMessage(if (settings.value.languageCode != "en") "تم حذف حد الإنفاق" else "Spending limit deleted")
+        }
+    }
+
+    fun saveRecurringInvoice(
+        title: String,
+        customerId: Long?,
+        customerName: String,
+        dayOfMonth: Int,
+        items: List<InvoiceLineItem>,
+        discount: Double,
+        tax: Double,
+        notes: String,
+        enabled: Boolean = true,
+        existingId: Long = 0L,
+        onSaved: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repo.saveRecurringInvoice(
+                title = title,
+                customerId = customerId,
+                customerName = customerName,
+                dayOfMonth = dayOfMonth,
+                items = items,
+                discount = discount,
+                tax = tax,
+                notes = notes,
+                currencyCode = settings.value.defaultCurrencyCode,
+                enabled = enabled,
+                existingId = existingId
+            ).onSuccess {
+                RecurringInvoiceWorker.schedulePeriodic(app, enabled = true)
+                postMessage(if (settings.value.languageCode != "en") "تم حفظ جدول الفاتورة الشهرية" else "Monthly recurring invoice schedule saved")
+                onSaved()
+            }.onFailure { postMessage(it.message ?: "Error saving schedule") }
+        }
+    }
+
+    fun toggleRecurringInvoice(id: Long, enabled: Boolean) {
+        viewModelScope.launch { repo.toggleRecurringInvoice(id, enabled) }
+    }
+
+    fun deleteRecurringInvoice(id: Long) {
+        viewModelScope.launch {
+            repo.deleteRecurringInvoice(id)
+            postMessage(if (settings.value.languageCode != "en") "تم حذف الجدول الشهري" else "Recurring schedule deleted")
+        }
+    }
+
+    fun runRecurringInvoicesNow() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val createdIds = withContext(Dispatchers.IO) { repo.processDueRecurringInvoices(System.currentTimeMillis()) }
+            _isBusy.value = false
+            RecurringInvoiceWorker.runImmediateCheck(app)
+            val isAr = settings.value.languageCode != "en"
+            postMessage(
+                if (createdIds.isNotEmpty()) {
+                    if (isAr) "تم إصدار ${createdIds.size} فاتورة دورية مستحقة" else "Generated ${createdIds.size} due recurring invoice(s)"
+                } else {
+                    if (isAr) "تم فحص الفواتير الدورية (لا توجد فواتير مستحقة الآن)" else "Recurring check finished (none due today)"
+                }
+            )
         }
     }
 
@@ -1928,7 +2072,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoFirestore: Boolean? = null,
         autoDrive: Boolean? = null,
         wifiOnly: Boolean? = null,
-        requireBiometricSensitive: Boolean? = null
+        requireBiometricSensitive: Boolean? = null,
+        requireBiometricDashboard: Boolean? = null
     ) {
         viewModelScope.launch {
             syncPrefsStore.updateBackupAutomation(
@@ -1936,7 +2081,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 autoFirestore = autoFirestore,
                 autoDrive = autoDrive,
                 wifiOnly = wifiOnly,
-                requireBiometricSensitive = requireBiometricSensitive
+                requireBiometricSensitive = requireBiometricSensitive,
+                requireBiometricDashboard = requireBiometricDashboard
             )
             val updated = syncPrefsStore.getSnapshot()
             DailyBackupSyncWorker.schedulePeriodic(app, updated.autoDailyBackupEnabled, updated.wifiOnlyCloudBackup)
@@ -1995,10 +2141,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _driveConsentIntent.value = null
     }
 
-    fun syncWithGoogleDrive(uploadBackup: Boolean = true) {
+    fun syncWithGoogleDrive(uploadBackup: Boolean = true, activity: Activity? = null) {
         viewModelScope.launch {
             _isBusy.value = true
-            val authState = googleDriveService.requestOrCheckDriveAuthorization()
+            val authState = googleDriveService.requestOrCheckDriveAuthorization(activity)
             when (authState) {
                 is DriveAuthorizationState.NeedsConsent -> {
                     _isBusy.value = false
@@ -2017,9 +2163,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onGoogleDriveConsentResult(data: Intent?, uploadBackup: Boolean = true) {
+    fun onGoogleDriveConsentResult(data: Intent?, uploadBackup: Boolean = true, activity: Activity? = null) {
         _driveConsentIntent.value = null
-        val tokenRes = googleDriveService.extractTokenFromConsentResult(data)
+        val tokenRes = googleDriveService.extractTokenFromConsentResult(activity, data)
         tokenRes.onSuccess { token ->
             _driveConnected.value = true
             viewModelScope.launch {
@@ -2073,10 +2219,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isBusy.value = false
     }
 
-    fun restoreFromGoogleDriveFile(file: DriveBackupFile) {
+    fun restoreFromGoogleDriveFile(file: DriveBackupFile, activity: Activity? = null) {
         viewModelScope.launch {
             _isBusy.value = true
-            when (val authState = googleDriveService.requestOrCheckDriveAuthorization()) {
+            when (val authState = googleDriveService.requestOrCheckDriveAuthorization(activity)) {
                 is DriveAuthorizationState.NeedsConsent -> {
                     _isBusy.value = false
                     _driveConsentIntent.value = authState.pendingIntent

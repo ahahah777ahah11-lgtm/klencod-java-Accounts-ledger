@@ -284,7 +284,7 @@ fun OcrScannerScreen(
                                         paidAmount = paidStr.toDoubleOrNull() ?: currentOcr.invoice.paidAmount
                                     )
                                     vm.saveOcrInvoiceToRoom(edited, existingCustomerId = null) {
-                                        onNavigate(InvoicesRoute)
+                                        onNavigate(InvoicesRoute())
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth().testTag("ocr_save_invoice_button")

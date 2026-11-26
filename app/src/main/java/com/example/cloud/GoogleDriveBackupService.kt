@@ -1,5 +1,6 @@
 package com.example.cloud
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -49,12 +50,17 @@ class GoogleDriveBackupService(
         private const val DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
     }
 
-    suspend fun requestOrCheckDriveAuthorization(): DriveAuthorizationState {
+    suspend fun requestOrCheckDriveAuthorization(activity: Activity? = null): DriveAuthorizationState {
         return try {
             val request = AuthorizationRequest.builder()
                 .setRequestedScopes(listOf(Scope(SCOPE_DRIVE_APPDATA)))
                 .build()
-            val result = Identity.getAuthorizationClient(context).authorize(request).await()
+            val authClient = if (activity != null) {
+                Identity.getAuthorizationClient(activity)
+            } else {
+                Identity.getAuthorizationClient(context)
+            }
+            val result = authClient.authorize(request).await()
             val pendingIntent = result.pendingIntent
             val token = result.accessToken
             when {
@@ -69,14 +75,18 @@ class GoogleDriveBackupService(
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Drive authorization check failed: ${e.message}", e)
-            DriveAuthorizationState.Error(e.localizedMessage ?: "Google Drive authorization unavailable")
+            DriveAuthorizationState.Error(GoogleAuthHelper.formatGoogleAuthError(activity ?: context, e))
         }
     }
 
-    fun extractTokenFromConsentResult(data: Intent?): Result<String> {
+    fun extractTokenFromConsentResult(activity: Activity? = null, data: Intent?): Result<String> {
         return try {
-            val authResult = Identity.getAuthorizationClient(context)
-                .getAuthorizationResultFromIntent(data)
+            val authClient = if (activity != null) {
+                Identity.getAuthorizationClient(activity)
+            } else {
+                Identity.getAuthorizationClient(context)
+            }
+            val authResult = authClient.getAuthorizationResultFromIntent(data)
             val token = authResult.accessToken
             if (token.isNullOrBlank()) {
                 Result.failure(IllegalStateException("Google Drive permission was not granted."))
@@ -84,7 +94,7 @@ class GoogleDriveBackupService(
                 Result.success(token)
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(GoogleAuthHelper.formatGoogleAuthError(activity ?: context, e), e))
         }
     }
 

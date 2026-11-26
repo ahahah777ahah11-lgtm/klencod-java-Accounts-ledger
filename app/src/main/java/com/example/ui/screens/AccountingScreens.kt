@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PostAdd
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Button
@@ -30,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -169,6 +175,7 @@ fun RecordPaymentScreen(
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var refNum by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var issueReceiptBond by remember { mutableStateOf(true) }
     var selectedAccountId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
     val selectedSummary = activeCustomers.firstOrNull { it.customer.id == selectedCustomerId }
 
@@ -251,6 +258,22 @@ fun RecordPaymentScreen(
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (strings.isArabic) "إصدار سند قبض رسمي مع الدفعة" else "Issue Official Receipt Bond",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = issueReceiptBond,
+                            onCheckedChange = { issueReceiptBond = it },
+                            modifier = Modifier.testTag("payment_issue_receipt_bond_switch")
+                        )
+                    }
                     if (!settings.allowCreditBalances) {
                         Text(
                             text = if (strings.isArabic) "ملاحظة: الدفع الزائد ممنوع حسب الإعدادات الحالية" else "Note: Overpayment is blocked by current Settings",
@@ -268,7 +291,7 @@ fun RecordPaymentScreen(
                             when {
                                 cid == null -> vm.postMessage(if (strings.isArabic) "يرجى اختيار العميل" else "Please select a customer")
                                 amt == null || amt <= 0.0 -> vm.postMessage(if (strings.isArabic) "المبلغ يجب أن يكون أكبر من صفر" else "Amount must be greater than zero")
-                                else -> vm.recordPayment(cid, amt, dateMillis, method.name, refNum, notes, selectedAccountId, onDone)
+                                else -> vm.recordPayment(cid, amt, dateMillis, method.name, refNum, notes, selectedAccountId, issueReceiptBond, onDone)
                             }
                         },
                         modifier = Modifier.fillMaxWidth().testTag("save_payment_button")
@@ -286,6 +309,7 @@ fun TransactionHistoryScreen(
 ) {
     val strings = LocalAppStrings.current
     val semantic = LocalLedgerColors.current
+    val context = LocalContext.current
     val transactions by vm.allTransactions.collectAsStateWithLifecycle()
     val customers by vm.customerSummaries.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
@@ -308,6 +332,45 @@ fun TransactionHistoryScreen(
         }
     }
 
+    fun writeTransactionsPdf(out: java.io.OutputStream) {
+        val appSettings = vm.settings.value
+        val rows = filtered.map { tx ->
+            val cName = customerMap[tx.customerId]?.customer?.fullName ?: "#${tx.customerId}"
+            val isPay = tx.type == TransactionType.PAYMENT.name ||
+                tx.type == TransactionType.TRANSFER_PAYMENT.name ||
+                tx.type == TransactionType.ADJUSTMENT_CREDIT.name
+            PdfTransactionRow(
+                date = Formatters.formatDate(tx.dateMillis, false),
+                customerName = cName,
+                typeLabel = tx.type,
+                referenceNumber = tx.referenceNumber,
+                amount = Formatters.formatAmount(tx.amount, currency),
+                balanceAfter = Formatters.formatAmount(tx.balanceAfter, currency),
+                isPayment = isPay,
+                notes = tx.description
+            )
+        }
+        vm.pdfGenerator.exportTransactionsReportPdf(
+            output = out,
+            reportTitle = strings.transactionHistory,
+            storeName = appSettings.storeName.ifBlank { "Smart Ledger" },
+            subtitle = "${filtered.size} ${if (strings.isArabic) "سجل معاملة" else "transaction record(s)"}",
+            summaryPairs = listOf(
+                strings.transactionHistory to "${filtered.size}",
+                strings.date to Formatters.formatDate(System.currentTimeMillis(), false)
+            ),
+            rows = rows,
+            isArabic = strings.isArabic
+        )
+    }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri: Uri? ->
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.use { out -> writeTransactionsPdf(out) }
+            vm.postMessage(if (strings.isArabic) "تم حفظ سجل المعاملات بصيغة PDF" else "Transactions PDF saved")
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -319,46 +382,24 @@ fun TransactionHistoryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(strings.transactionHistory, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                IconButton(
-                    onClick = {
-                        val file = vm.pdfGenerator.createTempExportFile("Transactions_${System.currentTimeMillis()}.pdf")
-                        val appSettings = vm.settings.value
-                        val rows = filtered.map { tx ->
-                            val cName = customerMap[tx.customerId]?.customer?.fullName ?: "#${tx.customerId}"
-                            val isPay = tx.type == TransactionType.PAYMENT.name ||
-                                tx.type == TransactionType.TRANSFER_PAYMENT.name ||
-                                tx.type == TransactionType.ADJUSTMENT_CREDIT.name
-                            PdfTransactionRow(
-                                date = Formatters.formatDate(tx.dateMillis, false),
-                                customerName = cName,
-                                typeLabel = tx.type,
-                                referenceNumber = tx.referenceNumber,
-                                amount = Formatters.formatAmount(tx.amount, currency),
-                                balanceAfter = Formatters.formatAmount(tx.balanceAfter, currency),
-                                isPayment = isPay,
-                                notes = tx.description
-                            )
-                        }
-                        FileOutputStream(file).use { out ->
-                            vm.pdfGenerator.exportTransactionsReportPdf(
-                                output = out,
-                                reportTitle = strings.transactionHistory,
-                                storeName = appSettings.storeName.ifBlank { "Smart Ledger" },
-                                subtitle = "${filtered.size} ${if (strings.isArabic) "سجل معاملة" else "transaction record(s)"}",
-                                summaryPairs = listOf(
-                                    strings.transactionHistory to "${filtered.size}",
-                                    strings.date to Formatters.formatDate(System.currentTimeMillis(), false)
-                                ),
-                                rows = rows,
-                                isArabic = strings.isArabic
-                            )
-                        }
-                        vm.pdfGenerator.shareFile(file, "application/pdf", strings.transactionHistory)
-                    },
-                    modifier = Modifier.testTag("export_transactions_pdf_button")
-                ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = strings.exportPdf, tint = MaterialTheme.colorScheme.primary)
+                Text(strings.transactionHistory, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Row {
+                    IconButton(
+                        onClick = { savePdfLauncher.launch("Transactions_${System.currentTimeMillis()}.pdf") },
+                        modifier = Modifier.testTag("save_transactions_pdf_button")
+                    ) {
+                        Icon(Icons.Default.SaveAlt, contentDescription = if (strings.isArabic) "حفظ PDF" else "Save PDF", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(
+                        onClick = {
+                            val file = vm.pdfGenerator.createTempExportFile("Transactions_${System.currentTimeMillis()}.pdf")
+                            FileOutputStream(file).use { out -> writeTransactionsPdf(out) }
+                            vm.pdfGenerator.shareFile(file, "application/pdf", strings.transactionHistory)
+                        },
+                        modifier = Modifier.testTag("export_transactions_pdf_button")
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = strings.exportPdf, tint = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }

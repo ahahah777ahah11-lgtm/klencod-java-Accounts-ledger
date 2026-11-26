@@ -17,8 +17,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class SmsSingleRoute(val customerId: Long = -1L) // 12. SMS Messaging
 @Serializable object SmsBulkRoute                   // 13. Bulk SMS Messaging (Batch SMS <= 20)
 @Serializable object TransfersRoute                 // 14. Incoming Transfers
-@Serializable object InvoicesRoute                  // 15. Invoices
-@Serializable object VouchersRoute                  // 16. Payment & Disbursement Vouchers
+@Serializable data class InvoicesRoute(val customerId: Long = -1L, val openNewForm: Boolean = false) // 15. Invoices
+@Serializable data class VouchersRoute(val customerId: Long = -1L, val voucherType: String = "RECEIPT", val openNewForm: Boolean = false) // 16. Payment & Disbursement Vouchers
 @Serializable object AccountsRoute                  // 17. Account Management
 @Serializable object ProductsRoute                  // 18. Product Management
 @Serializable object InventoryRoute                 // 19. Inventory Management

@@ -16,12 +16,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -348,9 +352,20 @@ fun CustomerSelectorField(
     label: String,
     modifier: Modifier = Modifier
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var showSearchDialog by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     val selected = customers.firstOrNull { it.customer.id == selectedCustomerId }
     val strings = LocalAppStrings.current
+
+    val filteredCustomers = remember(customers, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) customers
+        else customers.filter {
+            it.customer.fullName.contains(q, ignoreCase = true) ||
+                it.customer.phone.contains(q, ignoreCase = true) ||
+                it.customer.accountNumber.contains(q, ignoreCase = true)
+        }
+    }
 
     Box(modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(
@@ -359,51 +374,115 @@ fun CustomerSelectorField(
             readOnly = true,
             label = { Text(label) },
             trailingIcon = {
-                IconButton(onClick = { expanded = true }) {
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = label)
+                IconButton(onClick = { showSearchDialog = true }) {
+                    Icon(Icons.Default.Search, contentDescription = label)
                 }
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = true }
+                .clickable { showSearchDialog = true }
                 .testTag("customer_selector_field")
         )
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .clickable { expanded = true }
+                .clickable { showSearchDialog = true }
         )
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.fillMaxWidth(0.85f)
-        ) {
-            if (customers.isEmpty()) {
-                DropdownMenuItem(
-                    text = { Text(strings.noDataYet) },
-                    onClick = { expanded = false }
-                )
-            } else {
-                customers.forEach { summary ->
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(summary.customer.fullName, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "${summary.customer.phone} • ${Formatters.formatAmount(summary.currentBalance)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+    }
+
+    if (showSearchDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showSearchDialog = false
+                searchQuery = ""
+            },
+            title = { Text(label, style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(if (strings.isArabic) "ابحث بالاسم أو الهاتف أو رقم الحساب..." else "Search by name, phone, or account #...")
+                        },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = strings.cancel)
+                                }
                             }
                         },
-                        onClick = {
-                            expanded = false
-                            onSelected(summary)
-                        }
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("customer_selector_search_input")
                     )
+
+                    if (filteredCustomers.isEmpty()) {
+                        Text(
+                            text = if (customers.isEmpty()) strings.noDataYet
+                            else (if (strings.isArabic) "لا توجد نتائج مطابقة لبحثك" else "No matching customers found"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(filteredCustomers, key = { it.customer.id }) { summary ->
+                                val isCurrent = summary.customer.id == selectedCustomerId
+                                Surface(
+                                    onClick = {
+                                        showSearchDialog = false
+                                        searchQuery = ""
+                                        onSelected(summary)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("customer_selector_item_${summary.customer.id}")
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        Text(
+                                            text = summary.customer.fullName,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Text(
+                                            text = listOfNotNull(
+                                                summary.customer.phone.takeIf { it.isNotBlank() },
+                                                summary.customer.accountNumber.takeIf { it.isNotBlank() },
+                                                Formatters.formatAmount(summary.currentBalance)
+                                            ).joinToString(" • "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showSearchDialog = false
+                        searchQuery = ""
+                    }
+                ) {
+                    Text(strings.cancel)
                 }
             }
-        }
+        )
     }
 }
 

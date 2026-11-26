@@ -16,6 +16,7 @@ import com.example.models.AccountType
 import com.example.models.AdjustmentEntity
 import com.example.models.AuditLogEntity
 import com.example.models.BackupHistoryEntity
+import com.example.models.CategoryBudgetEntity
 import com.example.models.CurrencyEntity
 import com.example.models.CustomerEntity
 import com.example.models.CustomerGroupEntity
@@ -30,6 +31,7 @@ import com.example.models.NotificationType
 import com.example.models.OpeningBalanceEntity
 import com.example.models.PaymentEntity
 import com.example.models.ProductEntity
+import com.example.models.RecurringInvoiceEntity
 import com.example.models.ReminderEntity
 import com.example.models.ScheduledMessageEntity
 import com.example.models.SettingsEntity
@@ -74,9 +76,11 @@ import kotlinx.coroutines.launch
         InventoryMovementEntity::class,
         InvoiceEntity::class,
         VoucherEntity::class,
-        ExpenseIncomeEntity::class
+        ExpenseIncomeEntity::class,
+        CategoryBudgetEntity::class,
+        RecurringInvoiceEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -152,6 +156,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `category_budgets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `categoryName` TEXT NOT NULL, `monthlyLimit` REAL NOT NULL, `warningThresholdPct` INTEGER NOT NULL, `enabled` INTEGER NOT NULL, `lastAlertMonthKey` TEXT NOT NULL, `lastAlertLevel` TEXT NOT NULL, `updatedAtMillis` INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_category_budgets_categoryName` ON `category_budgets` (`categoryName`)")
+
+                db.execSQL("CREATE TABLE IF NOT EXISTS `recurring_invoices` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `customerId` INTEGER, `customerName` TEXT NOT NULL, `dayOfMonth` INTEGER NOT NULL, `itemsJson` TEXT NOT NULL, `discount` REAL NOT NULL, `tax` REAL NOT NULL, `notes` TEXT NOT NULL, `currencyCode` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `lastGeneratedMonthKey` TEXT NOT NULL, `lastGeneratedAtMillis` INTEGER, `createdAtMillis` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_recurring_invoices_customerId` ON `recurring_invoices` (`customerId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_recurring_invoices_enabled` ON `recurring_invoices` (`enabled`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -164,7 +179,7 @@ abstract class AppDatabase : RoomDatabase() {
         private fun buildDatabase(appContext: Context): AppDatabase {
             lateinit var db: AppDatabase
             db = Room.databaseBuilder(appContext, AppDatabase::class.java, DATABASE_NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)
@@ -182,10 +197,12 @@ abstract class AppDatabase : RoomDatabase() {
             if (systemDao.getSettingsOnce() == null) {
                 systemDao.upsertSettings(SettingsEntity())
             }
-            if (systemDao.getAllNotificationPreferencesOnce().isEmpty()) {
-                systemDao.insertAllNotificationPreferencesReplace(
-                    NotificationType.entries.map { NotificationPreferenceEntity(type = it.name) }
-                )
+            val existingPrefs = systemDao.getAllNotificationPreferencesOnce().map { it.type }.toSet()
+            val missingPrefs = NotificationType.entries
+                .filter { it.name !in existingPrefs }
+                .map { NotificationPreferenceEntity(type = it.name) }
+            if (missingPrefs.isNotEmpty()) {
+                systemDao.insertAllNotificationPreferencesReplace(missingPrefs)
             }
             val opsDao = db.operationsDao()
             if (opsDao.getAllCurrenciesOnce().isEmpty()) {

@@ -38,7 +38,7 @@ class BackupManager(
         val systemDao = db.systemDao()
 
         val rawPayload = AppBackupPayload(
-            schemaVersion = 2,
+            schemaVersion = 3,
             exportedAtMillis = System.currentTimeMillis(),
             customers = customerDao.getAllCustomersOnce(),
             customerGroups = msgDao.getAllCustomerGroupsOnce(),
@@ -63,7 +63,9 @@ class BackupManager(
             inventoryMovements = opsDao.getAllInventoryMovementsOnce(),
             invoices = opsDao.getAllInvoicesOnce(),
             vouchers = opsDao.getAllVouchersOnce(),
-            expensesIncome = opsDao.getAllExpensesIncomeOnce()
+            expensesIncome = opsDao.getAllExpensesIncomeOnce(),
+            categoryBudgets = opsDao.getAllCategoryBudgetsOnce(),
+            recurringInvoices = opsDao.getAllRecurringInvoicesOnce()
         )
         val checksum = computeChecksum(rawPayload)
         val signedPayload = rawPayload.copy(checksum = checksum)
@@ -195,6 +197,8 @@ class BackupManager(
                 opsDao.deleteAllInvoices()
                 opsDao.deleteAllVouchers()
                 opsDao.deleteAllExpensesIncome()
+                opsDao.deleteAllCategoryBudgets()
+                opsDao.deleteAllRecurringInvoices()
                 opsDao.deleteAllTransfers()
                 opsDao.deleteAllAccounts()
                 opsDao.deleteAllCurrencies()
@@ -234,6 +238,8 @@ class BackupManager(
                 opsDao.insertAllInvoicesReplace(payload.invoices)
                 opsDao.insertAllVouchersReplace(payload.vouchers)
                 opsDao.insertAllExpensesIncomeReplace(payload.expensesIncome)
+                opsDao.insertAllCategoryBudgetsReplace(payload.categoryBudgets)
+                opsDao.insertAllRecurringInvoicesReplace(payload.recurringInvoices)
 
                 AppDatabase.seedDefaults(db)
 

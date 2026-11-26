@@ -9,6 +9,7 @@ import com.example.models.AuditLogEntity
 import com.example.models.BackupHistoryEntity
 import com.example.models.BatchItemStatus
 import com.example.models.BatchStatus
+import com.example.models.CategoryBudgetEntity
 import com.example.models.CurrencyEntity
 import com.example.models.CustomerEntity
 import com.example.models.CustomerGroupEntity
@@ -28,6 +29,7 @@ import com.example.models.OpeningBalanceEntity
 import com.example.models.PaymentEntity
 import com.example.models.PaymentMethod
 import com.example.models.ProductEntity
+import com.example.models.RecurringInvoiceEntity
 import com.example.models.ReminderEntity
 import com.example.models.ReminderEvaluation
 import com.example.models.ReminderPhase
@@ -76,6 +78,8 @@ class LedgerRepository(private val db: AppDatabase) {
     val allInvoicesFlow: Flow<List<InvoiceEntity>> = opsDao.observeAllInvoices()
     val allVouchersFlow: Flow<List<VoucherEntity>> = opsDao.observeAllVouchers()
     val allExpensesIncomeFlow: Flow<List<ExpenseIncomeEntity>> = opsDao.observeAllExpensesIncome()
+    val categoryBudgetsFlow: Flow<List<CategoryBudgetEntity>> = opsDao.observeAllCategoryBudgets()
+    val recurringInvoicesFlow: Flow<List<RecurringInvoiceEntity>> = opsDao.observeAllRecurringInvoices()
     val allSmsLogsFlow: Flow<List<SmsLogEntity>> = msgDao.observeAllSmsLogs()
     val allSmsTemplatesFlow: Flow<List<SmsTemplateEntity>> = msgDao.observeAllTemplates()
     val allRemindersFlow: Flow<List<ReminderEntity>> = msgDao.observeAllReminders()
@@ -610,7 +614,8 @@ class LedgerRepository(private val db: AppDatabase) {
         referenceNumber: String,
         notes: String,
         currencyCode: String = "SAR",
-        accountId: Long? = null
+        accountId: Long? = null,
+        issueReceiptBond: Boolean = false
     ): Result<Long> {
         if (amount <= 0.0) return Result.failure(IllegalArgumentException("Payment amount must be greater than zero"))
         return try {
@@ -632,6 +637,7 @@ class LedgerRepository(private val db: AppDatabase) {
                 if (dup > 0 && referenceNumber.isBlank()) {
                     throw IllegalStateException("Duplicate payment entry detected within the last minute")
                 }
+                val effectiveAccountId = accountId ?: opsDao.getAllAccountsOnce().firstOrNull { it.isDefault }?.id
                 val id = insertPaymentInternal(
                     customerId = customerId,
                     amount = amount,
@@ -640,12 +646,30 @@ class LedgerRepository(private val db: AppDatabase) {
                     referenceNumber = referenceNumber.trim(),
                     notes = notes,
                     currencyCode = currencyCode,
-                    accountId = accountId,
+                    accountId = effectiveAccountId,
                     transferId = null,
                     txType = TransactionType.PAYMENT
                 )
                 val newBal = stopRemindersIfSettled(customerId)
                 val cust = customerDao.getCustomerById(customerId)
+                if (issueReceiptBond) {
+                    val voucherNum = referenceNumber.trim().ifBlank { "RCV-${dateMillis.toString().takeLast(6)}" }
+                    opsDao.insertVoucher(
+                        VoucherEntity(
+                            voucherNumber = voucherNum,
+                            type = "RECEIPT",
+                            partyName = cust?.fullName ?: "#$customerId",
+                            customerId = customerId,
+                            accountId = effectiveAccountId,
+                            amount = amount,
+                            currencyCode = currencyCode,
+                            paymentMethod = paymentMethod,
+                            dateMillis = dateMillis,
+                            description = notes.ifBlank { "Receipt Bond • ${cust?.fullName ?: "#$customerId"}" },
+                            notes = notes
+                        )
+                    )
+                }
                 logNotification(
                     type = NotificationType.NEW_PAYMENT,
                     title = "تسجيل دفعة • ${cust?.fullName ?: "#$customerId"}",
@@ -1272,49 +1296,83 @@ class LedgerRepository(private val db: AppDatabase) {
         if (amount <= 0.0) return Result.failure(IllegalArgumentException("Amount must be greater than zero"))
         return try {
             val id = db.withTransaction {
+                val now = System.currentTimeMillis()
+                val effectiveAccountId = accountId ?: opsDao.getAllAccountsOnce().firstOrNull { it.isDefault }?.id
+                if (customerId != null && type == "RECEIPT") {
+                    val settings = getSettings()
+                    val currentBalance = computeCurrentBalanceInternal(customerId)
+                    if (!settings.allowCreditBalances && amount > currentBalance + 0.005) {
+                        throw IllegalStateException("Receipt amount exceeds customer outstanding balance and credit balances are disabled")
+                    }
+                }
                 val prefix = if (type == "RECEIPT") "RCV" else "PAY"
-                val voucherNumber = "$prefix-${System.currentTimeMillis().toString().takeLast(6)}"
+                val voucherNumber = "$prefix-${now.toString().takeLast(6)}"
                 val voucherId = opsDao.insertVoucher(
                     VoucherEntity(
                         voucherNumber = voucherNumber,
                         type = type,
                         partyName = partyName,
                         customerId = customerId,
-                        accountId = accountId,
+                        accountId = effectiveAccountId,
                         amount = amount,
                         currencyCode = currencyCode,
                         paymentMethod = paymentMethod,
+                        dateMillis = now,
                         description = description,
                         notes = notes
                     )
                 )
                 if (customerId != null) {
+                    val cust = customerDao.getCustomerById(customerId)
                     if (type == "RECEIPT") {
                         insertPaymentInternal(
                             customerId = customerId,
                             amount = amount,
-                            dateMillis = System.currentTimeMillis(),
+                            dateMillis = now,
                             paymentMethod = paymentMethod,
                             referenceNumber = voucherNumber,
                             notes = description.ifBlank { "Receipt Voucher $voucherNumber" },
                             currencyCode = currencyCode,
-                            accountId = accountId,
+                            accountId = effectiveAccountId,
                             transferId = null,
                             txType = TransactionType.PAYMENT
                         )
-                        stopRemindersIfSettled(customerId)
+                        val newBal = stopRemindersIfSettled(customerId)
+                        logNotification(
+                            type = NotificationType.NEW_PAYMENT,
+                            title = "سند قبض • ${cust?.fullName ?: partyName}",
+                            body = "${Formatters.formatAmount(amount, currencyCode)} ($voucherNumber)",
+                            targetRoute = "CUSTOMER_DETAILS",
+                            targetId = customerId
+                        )
+                        if (newBal <= 0.005) {
+                            logNotification(
+                                type = NotificationType.BALANCE_SETTLED,
+                                title = "تصفير الرصيد • ${cust?.fullName ?: partyName}",
+                                body = "تم سداد كامل الرصيد وتوقف التذكير التلقائي",
+                                targetRoute = "CUSTOMER_DETAILS",
+                                targetId = customerId
+                            )
+                        }
                     } else {
                         insertDebtInternal(
                             customerId = customerId,
                             amount = amount,
-                            dateMillis = System.currentTimeMillis(),
+                            dateMillis = now,
                             dueDateMillis = null,
                             description = description.ifBlank { "Disbursement Voucher $voucherNumber" },
                             notes = notes,
                             currencyCode = currencyCode,
-                            accountId = accountId,
+                            accountId = effectiveAccountId,
                             referenceNumber = voucherNumber,
                             invoiceId = null
+                        )
+                        logNotification(
+                            type = NotificationType.NEW_DEBT,
+                            title = "سند صرف • ${cust?.fullName ?: partyName}",
+                            body = "${Formatters.formatAmount(amount, currencyCode)} ($voucherNumber)",
+                            targetRoute = "CUSTOMER_DETAILS",
+                            targetId = customerId
                         )
                     }
                 }
@@ -1334,10 +1392,20 @@ class LedgerRepository(private val db: AppDatabase) {
         }
     }
 
-    suspend fun saveExpenseIncome(item: ExpenseIncomeEntity): Result<Long> {
+    data class BudgetAlertResult(
+        val notificationType: NotificationType,
+        val title: String,
+        val body: String,
+        val categoryName: String
+    )
+
+    suspend fun saveExpenseIncome(item: ExpenseIncomeEntity): Result<Long> =
+        saveExpenseIncomeWithBudgetCheck(item).map { it.first }
+
+    suspend fun saveExpenseIncomeWithBudgetCheck(item: ExpenseIncomeEntity): Result<Pair<Long, BudgetAlertResult?>> {
         if (item.amount <= 0.0) return Result.failure(IllegalArgumentException("Amount must be greater than zero"))
-        return Result.success(
-            db.withTransaction {
+        return try {
+            val result = db.withTransaction {
                 val id = opsDao.insertExpenseIncome(item)
                 accountingDao.insertAuditLog(
                     AuditLogEntity(
@@ -1347,9 +1415,247 @@ class LedgerRepository(private val db: AppDatabase) {
                         summary = "${item.type}: ${item.title} (${item.amount})"
                     )
                 )
-                id
+                val alert = if (item.type == "EXPENSE") {
+                    evaluateCategoryBudgetInternal(item.category, item.dateMillis)
+                } else {
+                    null
+                }
+                id to alert
             }
-        )
+            Result.success(result)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveCategoryBudget(
+        categoryName: String,
+        monthlyLimit: Double,
+        warningThresholdPct: Int = 80,
+        enabled: Boolean = true,
+        existingId: Long = 0L
+    ): Result<Pair<Long, BudgetAlertResult?>> {
+        val cleanName = categoryName.trim()
+        if (cleanName.isBlank()) return Result.failure(IllegalArgumentException("Category name is required"))
+        if (monthlyLimit <= 0.0) return Result.failure(IllegalArgumentException("Monthly limit must be greater than zero"))
+        val safeThreshold = warningThresholdPct.coerceIn(10, 100)
+        return try {
+            val res = db.withTransaction {
+                val existing = opsDao.getAllCategoryBudgetsOnce()
+                    .firstOrNull { it.id == existingId || it.categoryName.equals(cleanName, ignoreCase = true) }
+                val targetId = existing?.id ?: existingId
+                val savedId = opsDao.insertCategoryBudget(
+                    CategoryBudgetEntity(
+                        id = targetId,
+                        categoryName = cleanName,
+                        monthlyLimit = monthlyLimit,
+                        warningThresholdPct = safeThreshold,
+                        enabled = enabled,
+                        lastAlertMonthKey = "",
+                        lastAlertLevel = "",
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                val alert = if (enabled) {
+                    evaluateCategoryBudgetInternal(cleanName, System.currentTimeMillis())
+                } else {
+                    null
+                }
+                savedId to alert
+            }
+            Result.success(res)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCategoryBudget(id: Long) {
+        opsDao.deleteCategoryBudgetById(id)
+    }
+
+    private suspend fun evaluateCategoryBudgetInternal(categoryName: String, dateMillis: Long): BudgetAlertResult? {
+        val cleanCat = categoryName.trim()
+        if (cleanCat.isBlank()) return null
+        val budget = opsDao.getAllCategoryBudgetsOnce()
+            .firstOrNull { it.enabled && it.categoryName.trim().equals(cleanCat, ignoreCase = true) }
+            ?: return null
+        if (budget.monthlyLimit <= 0.0) return null
+
+        val monthKey = monthKeyFromMillis(dateMillis)
+        val spent = opsDao.getAllExpensesIncomeOnce()
+            .filter {
+                it.type == "EXPENSE" &&
+                    it.category.trim().equals(cleanCat, ignoreCase = true) &&
+                    monthKeyFromMillis(it.dateMillis) == monthKey
+            }
+            .sumOf { it.amount }
+
+        val pct = (spent / budget.monthlyLimit) * 100.0
+        val settings = getSettings()
+        val isArabic = settings.languageCode != "en"
+        val currency = settings.defaultCurrencyCode
+
+        return when {
+            pct >= 100.0 -> {
+                if (budget.lastAlertMonthKey == monthKey && budget.lastAlertLevel == "EXCEEDED") return null
+                opsDao.updateCategoryBudget(
+                    budget.copy(
+                        lastAlertMonthKey = monthKey,
+                        lastAlertLevel = "EXCEEDED",
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                val title = if (isArabic) "تجاوز حد الإنفاق • ${budget.categoryName}" else "Budget Exceeded • ${budget.categoryName}"
+                val body = if (isArabic) {
+                    "الإنفاق الشهري (${Formatters.formatAmount(spent, currency)}) تجاوز الحد (${Formatters.formatAmount(budget.monthlyLimit, currency)}) بنسبة ${pct.toInt()}%"
+                } else {
+                    "Monthly spend (${Formatters.formatAmount(spent, currency)}) exceeded ${Formatters.formatAmount(budget.monthlyLimit, currency)} (${pct.toInt()}%)"
+                }
+                logNotification(NotificationType.BUDGET_EXCEEDED, title, body, targetRoute = "SETTINGS")
+                BudgetAlertResult(NotificationType.BUDGET_EXCEEDED, title, body, budget.categoryName)
+            }
+            pct >= budget.warningThresholdPct.toDouble() -> {
+                if (budget.lastAlertMonthKey == monthKey &&
+                    (budget.lastAlertLevel == "WARNING" || budget.lastAlertLevel == "EXCEEDED")
+                ) {
+                    return null
+                }
+                opsDao.updateCategoryBudget(
+                    budget.copy(
+                        lastAlertMonthKey = monthKey,
+                        lastAlertLevel = "WARNING",
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                val title = if (isArabic) "اقتراب من حد الإنفاق • ${budget.categoryName}" else "Approaching Budget Limit • ${budget.categoryName}"
+                val body = if (isArabic) {
+                    "وصل الإنفاق إلى ${pct.toInt()}% (${Formatters.formatAmount(spent, currency)} من ${Formatters.formatAmount(budget.monthlyLimit, currency)})"
+                } else {
+                    "Spending reached ${pct.toInt()}% (${Formatters.formatAmount(spent, currency)} / ${Formatters.formatAmount(budget.monthlyLimit, currency)})"
+                }
+                logNotification(NotificationType.BUDGET_WARNING, title, body, targetRoute = "SETTINGS")
+                BudgetAlertResult(NotificationType.BUDGET_WARNING, title, body, budget.categoryName)
+            }
+            else -> null
+        }
+    }
+
+    private fun monthKeyFromMillis(millis: Long): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = millis }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1
+        return String.format(java.util.Locale.US, "%04d-%02d", year, month)
+    }
+
+    suspend fun saveRecurringInvoice(
+        title: String,
+        customerId: Long?,
+        customerName: String,
+        dayOfMonth: Int,
+        items: List<InvoiceLineItem>,
+        discount: Double,
+        tax: Double,
+        notes: String,
+        currencyCode: String,
+        enabled: Boolean = true,
+        existingId: Long = 0L
+    ): Result<Long> {
+        if (title.isBlank()) return Result.failure(IllegalArgumentException("Schedule title is required"))
+        if (customerName.isBlank()) return Result.failure(IllegalArgumentException("Customer name is required"))
+        if (items.isEmpty()) return Result.failure(IllegalArgumentException("At least one item is required"))
+        val clampedDay = dayOfMonth.coerceIn(1, 31)
+        return try {
+            val id = opsDao.insertRecurringInvoice(
+                RecurringInvoiceEntity(
+                    id = existingId,
+                    title = title.trim(),
+                    customerId = customerId,
+                    customerName = customerName.trim(),
+                    dayOfMonth = clampedDay,
+                    itemsJson = json.encodeToString(items),
+                    discount = max(0.0, discount),
+                    tax = max(0.0, tax),
+                    notes = notes.trim(),
+                    currencyCode = currencyCode,
+                    enabled = enabled
+                )
+            )
+            Result.success(id)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleRecurringInvoice(id: Long, enabled: Boolean) {
+        val existing = opsDao.getAllRecurringInvoicesOnce().firstOrNull { it.id == id } ?: return
+        opsDao.updateRecurringInvoice(existing.copy(enabled = enabled))
+    }
+
+    suspend fun deleteRecurringInvoice(id: Long) {
+        opsDao.deleteRecurringInvoiceById(id)
+    }
+
+    suspend fun processDueRecurringInvoices(nowMillis: Long = System.currentTimeMillis()): List<Long> {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1
+        val currentDay = cal.get(Calendar.DAY_OF_MONTH)
+        val maxDayInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val monthKey = String.format(java.util.Locale.US, "%04d-%02d", year, month)
+
+        val settings = getSettings()
+        val isArabic = settings.languageCode != "en"
+        val schedules = opsDao.getAllRecurringInvoicesOnce().filter { it.enabled }
+        val createdIds = mutableListOf<Long>()
+
+        for (schedule in schedules) {
+            val effectiveDay = schedule.dayOfMonth.coerceIn(1, maxDayInMonth)
+            if (schedule.lastGeneratedMonthKey == monthKey || currentDay < effectiveDay) {
+                continue
+            }
+            val items = runCatching {
+                json.decodeFromString<List<InvoiceLineItem>>(schedule.itemsJson)
+            }.getOrDefault(emptyList())
+            if (items.isEmpty()) continue
+
+            val invRes = createInvoice(
+                customerId = schedule.customerId,
+                customerName = schedule.customerName,
+                items = items,
+                discount = schedule.discount,
+                tax = schedule.tax,
+                paidAmount = 0.0,
+                currencyCode = schedule.currencyCode.ifBlank { settings.defaultCurrencyCode },
+                dueDateMillis = nowMillis + TimeUnit.DAYS.toMillis(30),
+                notes = buildString {
+                    append("[Auto Monthly: ${schedule.title}]")
+                    if (schedule.notes.isNotBlank()) append(" • ${schedule.notes}")
+                }
+            )
+            invRes.onSuccess { invId ->
+                opsDao.updateRecurringInvoice(
+                    schedule.copy(
+                        lastGeneratedMonthKey = monthKey,
+                        lastGeneratedAtMillis = nowMillis
+                    )
+                )
+                val title = if (isArabic) "فاتورة دورية شهرية • ${schedule.title}" else "Recurring Invoice Generated • ${schedule.title}"
+                val body = if (isArabic) {
+                    "تم إصدار فاتورة تلقائية للعميل ${schedule.customerName} ($monthKey)"
+                } else {
+                    "Generated monthly invoice for ${schedule.customerName} ($monthKey)"
+                }
+                logNotification(
+                    type = NotificationType.RECURRING_INVOICE,
+                    title = title,
+                    body = body,
+                    targetRoute = "INVOICES",
+                    targetId = invId
+                )
+                createdIds.add(invId)
+            }
+        }
+        return createdIds
     }
 
     suspend fun deleteExpenseIncome(item: ExpenseIncomeEntity) {

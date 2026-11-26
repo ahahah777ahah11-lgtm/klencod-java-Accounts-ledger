@@ -67,7 +67,10 @@ enum class NotificationType(val labelAr: String, val labelEn: String) {
     BACKUP_COMPLETED("اكتمال النسخ الاحتياطي", "Backup Completed"),
     IMPORT_FAILED("فشل استيراد البيانات", "Data Import Failure"),
     SCHEDULED_TASK("مهمة مجدولة", "Scheduled Task"),
-    UPCOMING_REMINDER("تذكير قادم", "Upcoming Reminder")
+    UPCOMING_REMINDER("تذكير قادم", "Upcoming Reminder"),
+    BUDGET_WARNING("تحذير حد الإنفاق", "Spending Limit Warning"),
+    BUDGET_EXCEEDED("تجاوز حد الإنفاق", "Spending Limit Exceeded"),
+    RECURRING_INVOICE("فاتورة دورية شهرية", "Recurring Monthly Invoice")
 }
 
 enum class CustomerFilter { ALL, OUTSTANDING, OVERDUE, SETTLED, CREDIT, ARCHIVED }
@@ -261,7 +264,7 @@ data class ImportReport(
 
 @Serializable
 data class AppBackupPayload(
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val appId: String = "SmartLedger",
     val exportedAtMillis: Long = System.currentTimeMillis(),
     val checksum: String = "",
@@ -288,7 +291,9 @@ data class AppBackupPayload(
     val inventoryMovements: List<InventoryMovementEntity> = emptyList(),
     val invoices: List<InvoiceEntity> = emptyList(),
     val vouchers: List<VoucherEntity> = emptyList(),
-    val expensesIncome: List<ExpenseIncomeEntity> = emptyList()
+    val expensesIncome: List<ExpenseIncomeEntity> = emptyList(),
+    val categoryBudgets: List<CategoryBudgetEntity> = emptyList(),
+    val recurringInvoices: List<RecurringInvoiceEntity> = emptyList()
 )
 
 data class BackupPreview(

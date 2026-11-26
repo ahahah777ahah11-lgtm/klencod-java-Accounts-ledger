@@ -1,22 +1,15 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -37,29 +31,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.reports.CategoryBreakdownItem
 import com.example.reports.MonthlyFinancialPoint
 import com.example.reports.ReportingChartMode
 import com.example.ui.theme.LocalLedgerColors
 import com.example.utils.Formatters
+import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberBottom
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberStart
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberColumnCartesianLayer
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
+import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
+import com.patrykandpatrick.vico.compose.common.ProvideVicoTheme
+import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
+import com.patrykandpatrick.vico.compose.common.fill
+import com.patrykandpatrick.vico.compose.common.shader.verticalGradient
+import com.patrykandpatrick.vico.compose.m3.common.rememberM3VicoTheme
+import com.patrykandpatrick.vico.core.cartesian.axis.HorizontalAxis
+import com.patrykandpatrick.vico.core.cartesian.axis.VerticalAxis
+import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
+import com.patrykandpatrick.vico.core.cartesian.data.CartesianValueFormatter
+import com.patrykandpatrick.vico.core.cartesian.data.columnSeries
+import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
+import com.patrykandpatrick.vico.core.cartesian.layer.ColumnCartesianLayer
+import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.core.common.shader.ShaderProvider
+import com.patrykandpatrick.vico.core.common.shape.CorneredShape
+import java.util.Locale
 
 @Composable
 fun MonthlyTrendsChartCard(
@@ -71,13 +74,9 @@ fun MonthlyTrendsChartCard(
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalLedgerColors.current
-    val primaryColor = MaterialTheme.colorScheme.primary
     val incomeColor = semantic.success
     val spendingColor = semantic.danger
-    val gridColor = MaterialTheme.colorScheme.outlineVariant
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val surfaceColor = MaterialTheme.colorScheme.surface
-    val textMeasurer = rememberTextMeasurer()
 
     var selectedIdx by remember(series.size) {
         mutableIntStateOf((series.size - 1).coerceAtLeast(0))
@@ -85,11 +84,40 @@ fun MonthlyTrendsChartCard(
     val safeSelectedIdx = selectedIdx.coerceIn(0, (series.size - 1).coerceAtLeast(0))
     val selectedPoint = series.getOrNull(safeSelectedIdx)
 
-    val revealProgress by animateFloatAsState(
-        targetValue = if (series.isEmpty()) 0f else 1f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 280f),
-        label = "chart_reveal"
-    )
+    val modelProducer = remember { CartesianChartModelProducer() }
+    val hasData = series.isNotEmpty() && series.any { it.incomeAmount > 0.0 || it.spendingAmount > 0.0 }
+
+    LaunchedEffect(series, chartMode, hasData) {
+        if (hasData) {
+            val incomes = series.map { it.incomeAmount.coerceAtLeast(0.0) }
+            val spendings = series.map { it.spendingAmount.coerceAtLeast(0.0) }
+            modelProducer.runTransaction {
+                if (chartMode == ReportingChartMode.GROUPED_BAR) {
+                    columnSeries {
+                        series(incomes)
+                        series(spendings)
+                    }
+                } else {
+                    lineSeries {
+                        series(incomes)
+                        series(spendings)
+                    }
+                }
+            }
+        }
+    }
+
+    val yFormatter = remember {
+        CartesianValueFormatter { _, value, _ ->
+            compactAxisNumber(value)
+        }
+    }
+    val xFormatter = remember(series) {
+        CartesianValueFormatter { _, x, _ ->
+            val idx = x.toInt().coerceIn(0, (series.size - 1).coerceAtLeast(0))
+            series.getOrNull(idx)?.shortLabel ?: ""
+        }
+    }
 
     LedgerCard(modifier = modifier.testTag("monthly_trends_chart_card")) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -148,7 +176,7 @@ fun MonthlyTrendsChartCard(
                 )
             }
 
-            if (series.isEmpty() || series.all { it.incomeAmount == 0.0 && it.spendingAmount == 0.0 }) {
+            if (!hasData) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -164,135 +192,69 @@ fun MonthlyTrendsChartCard(
                     )
                 }
             } else {
-                val maxVal = remember(series) {
-                    maxOf(
-                        series.maxOfOrNull { maxOf(it.incomeAmount, it.spendingAmount) } ?: 1.0,
-                        1.0
-                    )
-                }
-
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(210.dp)
-                        .pointerInput(series.size) {
-                            detectTapGestures { offset ->
-                                val leftPad = 56f
-                                val plotW = (size.width - leftPad - 16f).coerceAtLeast(1f)
-                                val relX = (offset.x - leftPad).coerceIn(0f, plotW)
-                                val step = plotW / series.size.coerceAtLeast(1)
-                                selectedIdx = (relX / step).toInt().coerceIn(0, series.lastIndex)
-                            }
-                        }
-                        .testTag("monthly_trends_canvas")
-                ) {
-                    val leftPad = 56f
-                    val rightPad = 14f
-                    val topPad = 16f
-                    val bottomPad = 28f
-                    val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
-                    val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-
-                    // Horizontal dashed gridlines & Y ticks
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
-                    listOf(0f, 0.5f, 1f).forEach { frac ->
-                        val gy = topPad + plotH * (1f - frac)
-                        drawLine(
-                            color = gridColor.copy(alpha = 0.6f),
-                            start = Offset(leftPad, gy),
-                            end = Offset(size.width - rightPad, gy),
-                            strokeWidth = 1.2f,
-                            pathEffect = if (frac > 0f) dashEffect else null
-                        )
-                        val tickLabel = compactAxisNumber(maxVal * frac)
-                        drawAxisLabel(
-                            textMeasurer = textMeasurer,
-                            text = tickLabel,
-                            color = labelColor,
-                            x = 2f,
-                            y = (gy - 8f).coerceAtLeast(0f)
-                        )
-                    }
-
-                    val count = series.size
-                    val slotW = plotW / count.coerceAtLeast(1)
-
-                    // Highlight band on selected month
-                    val selLeft = leftPad + safeSelectedIdx * slotW
-                    drawRoundRect(
-                        color = primaryColor.copy(alpha = 0.08f),
-                        topLeft = Offset(selLeft, topPad),
-                        size = Size(slotW, plotH),
-                        cornerRadius = CornerRadius(10f, 10f)
-                    )
-
-                    if (chartMode == ReportingChartMode.GROUPED_BAR) {
-                        val barW = (slotW * 0.28f).coerceIn(6f, 26f)
-                        val gap = 4f
-                        series.forEachIndexed { idx, pt ->
-                            val cx = leftPad + idx * slotW + slotW / 2f
-                            val incH = ((pt.incomeAmount / maxVal) * plotH * revealProgress).toFloat().coerceAtLeast(if (pt.incomeAmount > 0) 4f else 0f)
-                            val spdH = ((pt.spendingAmount / maxVal) * plotH * revealProgress).toFloat().coerceAtLeast(if (pt.spendingAmount > 0) 4f else 0f)
-
-                            if (incH > 0f) {
-                                drawRoundRect(
-                                    color = incomeColor,
-                                    topLeft = Offset(cx - barW - gap / 2f, topPad + plotH - incH),
-                                    size = Size(barW, incH),
-                                    cornerRadius = CornerRadius(8f, 8f)
+                ProvideVicoTheme(rememberM3VicoTheme()) {
+                    val lineLayer = rememberLineCartesianLayer(
+                        lineProvider = LineCartesianLayer.LineProvider.series(
+                            LineCartesianLayer.rememberLine(
+                                fill = LineCartesianLayer.LineFill.single(fill(incomeColor)),
+                                areaFill = LineCartesianLayer.AreaFill.single(
+                                    fill(
+                                        ShaderProvider.verticalGradient(
+                                            colors = arrayOf(incomeColor.copy(alpha = 0.30f), Color.Transparent)
+                                        )
+                                    )
                                 )
-                            }
-                            if (spdH > 0f) {
-                                drawRoundRect(
-                                    color = spendingColor,
-                                    topLeft = Offset(cx + gap / 2f, topPad + plotH - spdH),
-                                    size = Size(barW, spdH),
-                                    cornerRadius = CornerRadius(8f, 8f)
+                            ),
+                            LineCartesianLayer.rememberLine(
+                                fill = LineCartesianLayer.LineFill.single(fill(spendingColor)),
+                                areaFill = LineCartesianLayer.AreaFill.single(
+                                    fill(
+                                        ShaderProvider.verticalGradient(
+                                            colors = arrayOf(spendingColor.copy(alpha = 0.25f), Color.Transparent)
+                                        )
+                                    )
                                 )
-                            }
-                        }
-                    } else {
-                        val incOffsets = series.mapIndexed { idx, pt ->
-                            val x = leftPad + idx * slotW + slotW / 2f
-                            val y = topPad + plotH - ((pt.incomeAmount / maxVal) * plotH * revealProgress).toFloat()
-                            Offset(x, y)
-                        }
-                        val spdOffsets = series.mapIndexed { idx, pt ->
-                            val x = leftPad + idx * slotW + slotW / 2f
-                            val y = topPad + plotH - ((pt.spendingAmount / maxVal) * plotH * revealProgress).toFloat()
-                            Offset(x, y)
-                        }
-
-                        drawSmoothAreaAndLine(incOffsets, topPad + plotH, incomeColor)
-                        drawSmoothAreaAndLine(spdOffsets, topPad + plotH, spendingColor)
-
-                        // Data points
-                        incOffsets.forEachIndexed { idx, p ->
-                            val r = if (idx == safeSelectedIdx) 6.5f else 3.8f
-                            drawCircle(color = surfaceColor, radius = r + 2f, center = p)
-                            drawCircle(color = incomeColor, radius = r, center = p)
-                        }
-                        spdOffsets.forEachIndexed { idx, p ->
-                            val r = if (idx == safeSelectedIdx) 6.5f else 3.8f
-                            drawCircle(color = surfaceColor, radius = r + 2f, center = p)
-                            drawCircle(color = spendingColor, radius = r, center = p)
-                        }
-                    }
-
-                    // X-axis month labels (skip every other label when showing 12 months so labels never overlap)
-                    val labelStride = if (count > 8) 2 else 1
-                    series.forEachIndexed { idx, pt ->
-                        if (idx % labelStride == 0 || idx == count - 1) {
-                            val cx = leftPad + idx * slotW + slotW / 2f - 14f
-                            drawAxisLabel(
-                                textMeasurer = textMeasurer,
-                                text = pt.shortLabel,
-                                color = if (idx == safeSelectedIdx) primaryColor else labelColor,
-                                x = cx.coerceIn(leftPad, size.width - 36f),
-                                y = topPad + plotH + 6f
                             )
-                        }
+                        )
+                    )
+                    val columnLayer = rememberColumnCartesianLayer(
+                        columnProvider = ColumnCartesianLayer.ColumnProvider.series(
+                            rememberLineComponent(
+                                fill = fill(incomeColor),
+                                thickness = 10.dp,
+                                shape = CorneredShape.rounded(allDp = 4f)
+                            ),
+                            rememberLineComponent(
+                                fill = fill(spendingColor),
+                                thickness = 10.dp,
+                                shape = CorneredShape.rounded(allDp = 4f)
+                            )
+                        ),
+                        mergeMode = { ColumnCartesianLayer.MergeMode.Grouped(columnSpacingDp = 4f) }
+                    )
+
+                    val activeChart = if (chartMode == ReportingChartMode.GROUPED_BAR) {
+                        rememberCartesianChart(
+                            columnLayer,
+                            startAxis = VerticalAxis.rememberStart(valueFormatter = yFormatter),
+                            bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = xFormatter)
+                        )
+                    } else {
+                        rememberCartesianChart(
+                            lineLayer,
+                            startAxis = VerticalAxis.rememberStart(valueFormatter = yFormatter),
+                            bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = xFormatter)
+                        )
                     }
+
+                    CartesianChartHost(
+                        chart = activeChart,
+                        modelProducer = modelProducer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(215.dp)
+                            .testTag("monthly_trends_canvas")
+                    )
                 }
 
                 // Accessible month selector row
@@ -433,60 +395,10 @@ private fun LegendDot(label: String, color: Color) {
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSmoothAreaAndLine(
-    points: List<Offset>,
-    baselineY: Float,
-    color: Color
-) {
-    if (points.isEmpty()) return
-    val linePath = Path().apply {
-        moveTo(points.first().x, points.first().y)
-        for (i in 0 until points.lastIndex) {
-            val p0 = points[i]
-            val p1 = points[i + 1]
-            val ctrlX = (p0.x + p1.x) / 2f
-            cubicTo(ctrlX, p0.y, ctrlX, p1.y, p1.x, p1.y)
-        }
-    }
-    val areaPath = Path().apply {
-        addPath(linePath)
-        lineTo(points.last().x, baselineY)
-        lineTo(points.first().x, baselineY)
-        close()
-    }
-    drawPath(
-        path = areaPath,
-        brush = Brush.verticalGradient(
-            colors = listOf(color.copy(alpha = 0.28f), color.copy(alpha = 0.02f)),
-            startY = 0f,
-            endY = baselineY
-        )
-    )
-    drawPath(
-        path = linePath,
-        color = color,
-        style = Stroke(width = 4.5f, cap = StrokeCap.Round)
-    )
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAxisLabel(
-    textMeasurer: TextMeasurer,
-    text: String,
-    color: Color,
-    x: Float,
-    y: Float
-) {
-    val result = textMeasurer.measure(
-        text = text,
-        style = TextStyle(color = color, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-    )
-    drawText(textLayoutResult = result, topLeft = Offset(x, y))
-}
-
 private fun compactAxisNumber(value: Double): String {
     return when {
-        value >= 1_000_000.0 -> String.format(java.util.Locale.US, "%.1fM", value / 1_000_000.0)
-        value >= 1_000.0 -> String.format(java.util.Locale.US, "%.1fK", value / 1_000.0)
-        else -> String.format(java.util.Locale.US, "%.0f", value)
+        value >= 1_000_000.0 -> String.format(Locale.US, "%.1fM", value / 1_000_000.0)
+        value >= 1_000.0 -> String.format(Locale.US, "%.1fK", value / 1_000.0)
+        else -> String.format(Locale.US, "%.0f", value)
     }
 }

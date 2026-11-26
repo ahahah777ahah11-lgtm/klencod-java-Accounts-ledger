@@ -929,6 +929,20 @@ fun CustomerDetailsScreen(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryActionButton(
+                        text = if (strings.isArabic) "إنشاء فاتورة" else "Create Invoice",
+                        icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                        onClick = { onNavigate(InvoicesRoute(customerId = c.id, openNewForm = true)) },
+                        modifier = Modifier.weight(1f).testTag("detail_create_invoice_btn")
+                    )
+                    SecondaryActionButton(
+                        text = if (strings.isArabic) "سند قبض" else "Receipt Bond",
+                        icon = Icons.Default.Payments,
+                        onClick = { onNavigate(VouchersRoute(customerId = c.id, voucherType = "RECEIPT", openNewForm = true)) },
+                        modifier = Modifier.weight(1f).testTag("detail_receipt_bond_btn")
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryActionButton(
                         text = if (strings.isArabic) "تعديل الرصيد" else "Edit Balance",
                         icon = Icons.Default.Edit,
                         onClick = {

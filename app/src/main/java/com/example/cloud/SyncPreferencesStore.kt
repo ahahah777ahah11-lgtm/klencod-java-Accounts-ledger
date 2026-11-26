@@ -20,6 +20,7 @@ data class CloudSyncPreferences(
     val wifiOnlyCloudBackup: Boolean = false,
     val backupHourOfDay: Int = 2,
     val requireBiometricForSensitiveActions: Boolean = false,
+    val requireBiometricForDashboard: Boolean = false,
     val lastAutoBackupMillis: Long = 0L,
     val lastFirestoreSyncMillis: Long = 0L,
     val lastDriveSyncMillis: Long = 0L,
@@ -36,6 +37,7 @@ class SyncPreferencesStore(private val context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_cloud_backup")
         val BACKUP_HOUR = intPreferencesKey("backup_hour_of_day")
         val BIOMETRIC_SENSITIVE = booleanPreferencesKey("require_biometric_sensitive_actions")
+        val BIOMETRIC_DASHBOARD = booleanPreferencesKey("require_biometric_dashboard")
         val LAST_AUTO_BACKUP = longPreferencesKey("last_auto_backup_millis")
         val LAST_FIRESTORE_SYNC = longPreferencesKey("last_firestore_sync_millis")
         val LAST_DRIVE_SYNC = longPreferencesKey("last_drive_sync_millis")
@@ -51,6 +53,7 @@ class SyncPreferencesStore(private val context: Context) {
             wifiOnlyCloudBackup = prefs[Keys.WIFI_ONLY] ?: false,
             backupHourOfDay = (prefs[Keys.BACKUP_HOUR] ?: 2).coerceIn(0, 23),
             requireBiometricForSensitiveActions = prefs[Keys.BIOMETRIC_SENSITIVE] ?: false,
+            requireBiometricForDashboard = prefs[Keys.BIOMETRIC_DASHBOARD] ?: false,
             lastAutoBackupMillis = prefs[Keys.LAST_AUTO_BACKUP] ?: 0L,
             lastFirestoreSyncMillis = prefs[Keys.LAST_FIRESTORE_SYNC] ?: 0L,
             lastDriveSyncMillis = prefs[Keys.LAST_DRIVE_SYNC] ?: 0L,
@@ -67,7 +70,8 @@ class SyncPreferencesStore(private val context: Context) {
         autoDrive: Boolean? = null,
         wifiOnly: Boolean? = null,
         backupHour: Int? = null,
-        requireBiometricSensitive: Boolean? = null
+        requireBiometricSensitive: Boolean? = null,
+        requireBiometricDashboard: Boolean? = null
     ) {
         context.syncPrefsDataStore.edit { prefs ->
             autoDaily?.let { prefs[Keys.AUTO_DAILY_BACKUP] = it }
@@ -76,6 +80,7 @@ class SyncPreferencesStore(private val context: Context) {
             wifiOnly?.let { prefs[Keys.WIFI_ONLY] = it }
             backupHour?.let { prefs[Keys.BACKUP_HOUR] = it.coerceIn(0, 23) }
             requireBiometricSensitive?.let { prefs[Keys.BIOMETRIC_SENSITIVE] = it }
+            requireBiometricDashboard?.let { prefs[Keys.BIOMETRIC_DASHBOARD] = it }
         }
     }
 

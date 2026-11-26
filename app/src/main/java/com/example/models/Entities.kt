@@ -581,3 +581,42 @@ data class ExpenseIncomeEntity(
     val title: String,
     val notes: String = ""
 )
+
+@Serializable
+@Entity(
+    tableName = "category_budgets",
+    indices = [Index(value = ["categoryName"], unique = true)]
+)
+data class CategoryBudgetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val categoryName: String,
+    val monthlyLimit: Double,
+    val warningThresholdPct: Int = 80,
+    val enabled: Boolean = true,
+    val lastAlertMonthKey: String = "",
+    val lastAlertLevel: String = "",
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(
+    tableName = "recurring_invoices",
+    indices = [Index(value = ["customerId"]), Index(value = ["enabled"])]
+)
+data class RecurringInvoiceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val customerId: Long? = null,
+    val customerName: String,
+    val dayOfMonth: Int = 1,
+    val itemsJson: String = "[]",
+    val discount: Double = 0.0,
+    val tax: Double = 0.0,
+    val notes: String = "",
+    val currencyCode: String = "SAR",
+    val enabled: Boolean = true,
+    val lastGeneratedMonthKey: String = "",
+    val lastGeneratedAtMillis: Long? = null,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+

@@ -7,11 +7,13 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.example.models.AccountEntity
+import com.example.models.CategoryBudgetEntity
 import com.example.models.CurrencyEntity
 import com.example.models.ExpenseIncomeEntity
 import com.example.models.InventoryMovementEntity
 import com.example.models.InvoiceEntity
 import com.example.models.ProductEntity
+import com.example.models.RecurringInvoiceEntity
 import com.example.models.TransferEntity
 import com.example.models.VoucherEntity
 import kotlinx.coroutines.flow.Flow
@@ -163,6 +165,44 @@ interface OperationsDao {
     @Delete
     suspend fun deleteExpenseIncome(item: ExpenseIncomeEntity)
 
+    // Category Budgets
+    @Query("SELECT * FROM category_budgets ORDER BY categoryName COLLATE NOCASE ASC")
+    fun observeAllCategoryBudgets(): Flow<List<CategoryBudgetEntity>>
+
+    @Query("SELECT * FROM category_budgets ORDER BY id ASC")
+    suspend fun getAllCategoryBudgetsOnce(): List<CategoryBudgetEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCategoryBudget(budget: CategoryBudgetEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllCategoryBudgetsReplace(items: List<CategoryBudgetEntity>)
+
+    @Update
+    suspend fun updateCategoryBudget(budget: CategoryBudgetEntity)
+
+    @Query("DELETE FROM category_budgets WHERE id = :id")
+    suspend fun deleteCategoryBudgetById(id: Long)
+
+    // Recurring Invoices
+    @Query("SELECT * FROM recurring_invoices ORDER BY dayOfMonth ASC, id DESC")
+    fun observeAllRecurringInvoices(): Flow<List<RecurringInvoiceEntity>>
+
+    @Query("SELECT * FROM recurring_invoices ORDER BY id ASC")
+    suspend fun getAllRecurringInvoicesOnce(): List<RecurringInvoiceEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecurringInvoice(item: RecurringInvoiceEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllRecurringInvoicesReplace(items: List<RecurringInvoiceEntity>)
+
+    @Update
+    suspend fun updateRecurringInvoice(item: RecurringInvoiceEntity)
+
+    @Query("DELETE FROM recurring_invoices WHERE id = :id")
+    suspend fun deleteRecurringInvoiceById(id: Long)
+
     // Cleanup for restore
     @Query("DELETE FROM transfers") suspend fun deleteAllTransfers()
     @Query("DELETE FROM accounts") suspend fun deleteAllAccounts()
@@ -172,4 +212,6 @@ interface OperationsDao {
     @Query("DELETE FROM invoices") suspend fun deleteAllInvoices()
     @Query("DELETE FROM vouchers") suspend fun deleteAllVouchers()
     @Query("DELETE FROM expenses_income") suspend fun deleteAllExpensesIncome()
+    @Query("DELETE FROM category_budgets") suspend fun deleteAllCategoryBudgets()
+    @Query("DELETE FROM recurring_invoices") suspend fun deleteAllRecurringInvoices()
 }

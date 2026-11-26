@@ -18,15 +18,20 @@ import com.example.ocr.PaperInvoiceOcrModule
 import com.example.reports.PdfReportGenerator
 import com.example.repositories.LedgerRepository
 import com.example.sms.SmsManagerService
+import androidx.work.Configuration
 import com.example.workers.DailyBackupSyncWorker
+import com.example.workers.RecurringInvoiceWorker
 import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class SmartLedgerApplication : Application() {
+class SmartLedgerApplication : Application(), Configuration.Provider {
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().build()
 
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val repository: LedgerRepository by lazy { LedgerRepository(database) }
@@ -65,14 +70,15 @@ class SmartLedgerApplication : Application() {
         super.onCreate()
         NotificationHelper.ensureChannels(this)
         applicationScope.launch {
-            AppDatabase.seedDefaults(database)
-            val syncPrefs = runCatching { syncPreferencesStore.getSnapshot() }.getOrNull()
-            if (syncPrefs != null) {
+            runCatching {
+                AppDatabase.seedDefaults(database)
+                val syncPrefs = syncPreferencesStore.getSnapshot()
                 DailyBackupSyncWorker.schedulePeriodic(
                     context = this@SmartLedgerApplication,
                     enabled = syncPrefs.autoDailyBackupEnabled,
                     wifiOnly = syncPrefs.wifiOnlyCloudBackup
                 )
+                RecurringInvoiceWorker.schedulePeriodic(this@SmartLedgerApplication, enabled = true)
             }
         }
     }

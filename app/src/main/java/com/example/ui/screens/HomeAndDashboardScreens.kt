@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Description
@@ -43,6 +44,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,11 +70,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.models.TransactionType
 import com.example.models.TransferStatus
+import com.example.reports.ReportingChartMode
 import com.example.ui.MainViewModel
+import com.example.ui.components.CategoryBreakdownCard
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GradientHeroBanner
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.LedgerCard
+import com.example.ui.components.MonthlyTrendsChartCard
 import com.example.ui.components.StatusPill
 import com.example.ui.navigation.*
 import com.example.ui.theme.LocalAppIcons
@@ -82,6 +87,7 @@ import com.example.utils.Formatters
 import com.example.utils.LocalAppStrings
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.Locale
 
 private data class ShortcutItem(
     val key: String,
@@ -118,8 +124,8 @@ fun HomeScreen(
         ShortcutItem("sms_hub", strings.smsHub, icons.messaging, MaterialTheme.colorScheme.primary, "home_sms") { onNavigate(SmsHubRoute) },
         ShortcutItem("bulk_sms", strings.bulkSms, icons.send, semantic.gradientMid, "home_bulk_sms") { onNavigate(SmsBulkRoute) },
         ShortcutItem("groups", strings.customerGroups, Icons.Default.GroupWork, MaterialTheme.colorScheme.primary, "home_groups") { onNavigate(CustomerGroupsRoute) },
-        ShortcutItem("invoices", strings.invoices, icons.invoices, semantic.gradientStart, "home_invoices") { onNavigate(InvoicesRoute) },
-        ShortcutItem("vouchers", strings.vouchers, icons.vouchers, semantic.success, "home_vouchers") { onNavigate(VouchersRoute) },
+        ShortcutItem("invoices", strings.invoices, icons.invoices, semantic.gradientStart, "home_invoices") { onNavigate(InvoicesRoute()) },
+        ShortcutItem("vouchers", strings.vouchers, icons.vouchers, semantic.success, "home_vouchers") { onNavigate(VouchersRoute()) },
         ShortcutItem("reports", strings.reports, icons.reports, MaterialTheme.colorScheme.primary, "home_reports") { onNavigate(ReportsRoute) },
         ShortcutItem("appearance", strings.appearanceCustomizer, Icons.Default.Palette, semantic.gradientMid, "home_appearance") { onNavigate(AppearanceCustomizerRoute) },
         ShortcutItem("backup", strings.backupRestore, icons.backup, semantic.gradientMid, "home_backup") { onNavigate(BackupRestoreRoute) },
@@ -424,11 +430,17 @@ fun DashboardScreen(
     val semantic = LocalLedgerColors.current
     val icons = LocalAppIcons.current
     val metrics by vm.dashboardMetrics.collectAsStateWithLifecycle()
+    val reportingState by vm.reportingDashboardState.collectAsStateWithLifecycle()
+    val monthsWindow by vm.reportingMonthsWindow.collectAsStateWithLifecycle()
+    val syncPrefs by vm.syncPreferences.collectAsStateWithLifecycle()
+    val localDailyFiles by vm.localDailyBackups.collectAsStateWithLifecycle()
     val transactions by vm.allTransactions.collectAsStateWithLifecycle()
     val customers by vm.customerSummaries.collectAsStateWithLifecycle()
     val transfers by vm.allTransfers.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
     val customerMap = customers.associateBy { it.customer.id }
+
+    var chartMode by remember { mutableStateOf(ReportingChartMode.AREA_TREND) }
 
     val dashboardActions = listOf(
         ShortcutItem("add_c", strings.addCustomer, icons.addCustomer, MaterialTheme.colorScheme.primary, "dash_add_customer") { onNavigate(AddCustomerRoute) },
@@ -457,7 +469,75 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(strings.dashboard, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(strings.dashboard, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = monthsWindow == 6,
+                        onClick = { vm.setReportingMonthsWindow(6) },
+                        label = { Text(if (strings.isArabic) "6 أشهر" else "6M") },
+                        modifier = Modifier.testTag("dashboard_period_6m_chip")
+                    )
+                    FilterChip(
+                        selected = monthsWindow == 12,
+                        onClick = { vm.setReportingMonthsWindow(12) },
+                        label = { Text(if (strings.isArabic) "12 شهراً" else "12M") },
+                        modifier = Modifier.testTag("dashboard_period_12m_chip")
+                    )
+                }
+            }
+        }
+
+        // Daily Automatic Phone Backup Status Card
+        item {
+            LedgerCard(
+                modifier = Modifier.testTag("dashboard_daily_backup_card"),
+                onClick = { onNavigate(CloudSyncRoute) }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Backup,
+                            contentDescription = null,
+                            tint = if (syncPrefs.autoDailyBackupEnabled) semantic.success else semantic.warning
+                        )
+                        Column {
+                            Text(
+                                text = if (strings.isArabic) "النسخ الاحتياطي اليومي التلقائي للهاتف" else "Automatic Daily Phone Backup",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (syncPrefs.lastAutoBackupMillis > 0L) {
+                                    "${if (strings.isArabic) "آخر نسخة:" else "Last:"} ${Formatters.formatDateTime(syncPrefs.lastAutoBackupMillis, strings.isArabic)} • ${localDailyFiles.size} ${if (strings.isArabic) "ملف" else "snapshots"}"
+                                } else {
+                                    if (strings.isArabic) "مجدول يومياً (${localDailyFiles.size} نسخة محفوظة)" else "Scheduled daily (${localDailyFiles.size} snapshots stored)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    StatusPill(
+                        text = if (syncPrefs.autoDailyBackupEnabled) (if (strings.isArabic) "نشط" else "Active")
+                        else (if (strings.isArabic) "متوقف" else "Paused"),
+                        textColor = if (syncPrefs.autoDailyBackupEnabled) semantic.success else semantic.warning,
+                        backgroundColor = (if (syncPrefs.autoDailyBackupEnabled) semantic.success else semantic.warning).copy(alpha = 0.14f)
+                    )
+                }
+            }
         }
 
         item {
@@ -479,6 +559,65 @@ fun DashboardScreen(
                     KpiMetricCard(strings.settledAccounts, "${metrics.fullySettledAccounts}", Icons.Default.MarkEmailRead, semantic.success, semantic.successContainer, Modifier.weight(1f)) { onNavigate(CustomerBalancesRoute) }
                 }
             }
+        }
+
+        // Monthly Spending & Income Visualization (Vico)
+        item {
+            MonthlyTrendsChartCard(
+                series = reportingState.monthlySeries,
+                chartMode = chartMode,
+                onChartModeChange = { chartMode = it },
+                currencySymbol = currency,
+                isArabic = strings.isArabic
+            )
+        }
+
+        // MoM Deltas + Income & Spending Drivers
+        item {
+            LedgerCard {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (strings.isArabic) "ملخص الاتجاهات الشهرية" else "Monthly Cashflow Summary",
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            text = "${if (strings.isArabic) "متوسط الدخل:" else "Avg Income:"} ${Formatters.formatAmount(reportingState.avgMonthlyIncome, currency)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.success
+                        )
+                        reportingState.incomeMomChangePct?.let { delta ->
+                            StatusPill(
+                                text = (if (delta >= 0) "+" else "") + String.format(Locale.US, "%.1f%% MoM", delta),
+                                textColor = if (delta >= 0) semantic.success else semantic.danger,
+                                backgroundColor = if (delta >= 0) semantic.successContainer else semantic.dangerContainer
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            text = "${if (strings.isArabic) "متوسط الإنفاق:" else "Avg Spending:"} ${Formatters.formatAmount(reportingState.avgMonthlySpending, currency)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.danger
+                        )
+                        reportingState.spendingMomChangePct?.let { delta ->
+                            StatusPill(
+                                text = (if (delta >= 0) "+" else "") + String.format(Locale.US, "%.1f%% MoM", delta),
+                                textColor = if (delta <= 0) semantic.success else semantic.danger,
+                                backgroundColor = if (delta <= 0) semantic.successContainer else semantic.dangerContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            CategoryBreakdownCard(
+                items = reportingState.categoryBreakdown,
+                currencySymbol = currency,
+                isArabic = strings.isArabic
+            )
         }
 
         item {
@@ -623,8 +762,8 @@ fun OperationsHubScreen(onNavigate: (Any) -> Unit) {
         ShortcutItem("rem", strings.remindersCenter, Icons.Default.NotificationsActive, semantic.danger, "op_overdue") { onNavigate(RemindersCenterRoute) },
         ShortcutItem("grp", strings.customerGroups, Icons.Default.GroupWork, MaterialTheme.colorScheme.primary, "op_groups") { onNavigate(CustomerGroupsRoute) },
         ShortcutItem("tr", strings.incomingTransfers, icons.transfers, semantic.warning, "op_transfers") { onNavigate(TransfersRoute) },
-        ShortcutItem("inv", strings.invoices, icons.invoices, semantic.gradientStart, "op_invoices") { onNavigate(InvoicesRoute) },
-        ShortcutItem("vou", strings.vouchers, icons.vouchers, semantic.success, "op_vouchers") { onNavigate(VouchersRoute) },
+        ShortcutItem("inv", strings.invoices, icons.invoices, semantic.gradientStart, "op_invoices") { onNavigate(InvoicesRoute()) },
+        ShortcutItem("vou", strings.vouchers, icons.vouchers, semantic.success, "op_vouchers") { onNavigate(VouchersRoute()) },
         ShortcutItem("acc", strings.accounts, icons.accounts, MaterialTheme.colorScheme.primary, "op_accounts") { onNavigate(AccountsRoute) },
         ShortcutItem("prd", strings.products, Icons.Default.ShoppingBag, semantic.gradientMid, "op_products") { onNavigate(ProductsRoute) },
         ShortcutItem("stk", strings.inventory, Icons.Default.Inventory, semantic.warning, "op_inventory") { onNavigate(InventoryRoute) },

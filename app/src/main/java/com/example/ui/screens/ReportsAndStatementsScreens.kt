@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.FilterChip
@@ -116,6 +117,43 @@ fun ReportsScreen(vm: MainViewModel) {
         return headers to rows
     }
 
+    fun writeReportsPdf(out: java.io.OutputStream) {
+        val pdfRows = filteredTx.map { tx ->
+            val cName = customerMap[tx.customerId]?.customer?.fullName ?: "#${tx.customerId}"
+            val isPay = tx.type == TransactionType.PAYMENT.name || tx.type == TransactionType.TRANSFER_PAYMENT.name || tx.type == TransactionType.ADJUSTMENT_CREDIT.name
+            PdfTransactionRow(
+                date = Formatters.formatDate(tx.dateMillis, false),
+                customerName = cName,
+                typeLabel = tx.type,
+                referenceNumber = tx.referenceNumber,
+                amount = Formatters.formatAmount(tx.amount, currency),
+                balanceAfter = Formatters.formatAmount(tx.balanceAfter, currency),
+                isPayment = isPay,
+                notes = tx.description
+            )
+        }
+        vm.pdfGenerator.exportTransactionsReportPdf(
+            output = out,
+            reportTitle = strings.reports,
+            storeName = settings.storeName.ifBlank { "Smart Ledger" },
+            subtitle = "${strings.totalCustomers}: ${metrics.totalCustomers} | ${strings.overdueCustomers}: ${metrics.overdueCustomersCount}",
+            summaryPairs = listOf(
+                (if (strings.isArabic) "دخل الفترة" else "Period Income") to Formatters.formatAmount(reportingState.totalPeriodIncome, currency),
+                (if (strings.isArabic) "إنفاق الفترة" else "Period Spending") to Formatters.formatAmount(reportingState.totalPeriodSpending, currency),
+                strings.totalDebts to Formatters.formatAmount(periodDebts, currency),
+                strings.totalPayments to Formatters.formatAmount(periodPayments, currency)
+            ),
+            rows = pdfRows,
+            isArabic = strings.isArabic
+        )
+    }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri: Uri? ->
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.use { out -> writeReportsPdf(out) }
+            vm.postMessage(if (strings.isArabic) "تم حفظ التقرير بصيغة PDF" else "PDF report saved to device")
+        }
+    }
     val saveCsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
         if (uri != null) {
             val (h, r) = buildReportRows()
@@ -295,58 +333,39 @@ fun ReportsScreen(vm: MainViewModel) {
 
         // PDFBox + CSV + Excel Export Buttons
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrimaryActionButton(
-                    text = "PDF",
-                    icon = Icons.Default.PictureAsPdf,
-                    onClick = {
-                        val file = vm.pdfGenerator.createTempExportFile("FinancialReport_${System.currentTimeMillis()}.pdf")
-                        val pdfRows = filteredTx.map { tx ->
-                            val cName = customerMap[tx.customerId]?.customer?.fullName ?: "#${tx.customerId}"
-                            val isPay = tx.type == TransactionType.PAYMENT.name || tx.type == TransactionType.TRANSFER_PAYMENT.name || tx.type == TransactionType.ADJUSTMENT_CREDIT.name
-                            PdfTransactionRow(
-                                date = Formatters.formatDate(tx.dateMillis, false),
-                                customerName = cName,
-                                typeLabel = tx.type,
-                                referenceNumber = tx.referenceNumber,
-                                amount = Formatters.formatAmount(tx.amount, currency),
-                                balanceAfter = Formatters.formatAmount(tx.balanceAfter, currency),
-                                isPayment = isPay,
-                                notes = tx.description
-                            )
-                        }
-                        FileOutputStream(file).use { out ->
-                            vm.pdfGenerator.exportTransactionsReportPdf(
-                                output = out,
-                                reportTitle = strings.reports,
-                                storeName = settings.storeName.ifBlank { "Smart Ledger" },
-                                subtitle = "${strings.totalCustomers}: ${metrics.totalCustomers} | ${strings.overdueCustomers}: ${metrics.overdueCustomersCount}",
-                                summaryPairs = listOf(
-                                    (if (strings.isArabic) "دخل الفترة" else "Period Income") to Formatters.formatAmount(reportingState.totalPeriodIncome, currency),
-                                    (if (strings.isArabic) "إنفاق الفترة" else "Period Spending") to Formatters.formatAmount(reportingState.totalPeriodSpending, currency),
-                                    strings.totalDebts to Formatters.formatAmount(periodDebts, currency),
-                                    strings.totalPayments to Formatters.formatAmount(periodPayments, currency)
-                                ),
-                                rows = pdfRows,
-                                isArabic = strings.isArabic
-                            )
-                        }
-                        vm.pdfGenerator.shareFile(file, "application/pdf", strings.reports)
-                    },
-                    modifier = Modifier.weight(1f).testTag("export_reports_pdf_button")
-                )
-                SecondaryActionButton(
-                    text = "CSV",
-                    icon = Icons.Default.TableChart,
-                    onClick = { saveCsvLauncher.launch("financial_report.csv") },
-                    modifier = Modifier.weight(1f)
-                )
-                SecondaryActionButton(
-                    text = "Excel",
-                    icon = Icons.Default.TableChart,
-                    onClick = { saveXlsxLauncher.launch("financial_report.xlsx") },
-                    modifier = Modifier.weight(1f)
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryActionButton(
+                        text = if (strings.isArabic) "حفظ PDF" else "Save PDF",
+                        icon = Icons.Default.SaveAlt,
+                        onClick = { savePdfLauncher.launch("FinancialReport_${System.currentTimeMillis()}.pdf") },
+                        modifier = Modifier.weight(1f).testTag("save_reports_pdf_button")
+                    )
+                    SecondaryActionButton(
+                        text = if (strings.isArabic) "مشاركة PDF" else "Share PDF",
+                        icon = Icons.Default.PictureAsPdf,
+                        onClick = {
+                            val file = vm.pdfGenerator.createTempExportFile("FinancialReport_${System.currentTimeMillis()}.pdf")
+                            FileOutputStream(file).use { out -> writeReportsPdf(out) }
+                            vm.pdfGenerator.shareFile(file, "application/pdf", strings.reports)
+                        },
+                        modifier = Modifier.weight(1f).testTag("export_reports_pdf_button")
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryActionButton(
+                        text = "CSV",
+                        icon = Icons.Default.TableChart,
+                        onClick = { saveCsvLauncher.launch("financial_report.csv") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SecondaryActionButton(
+                        text = "Excel",
+                        icon = Icons.Default.TableChart,
+                        onClick = { saveXlsxLauncher.launch("financial_report.xlsx") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
@@ -410,6 +429,28 @@ fun AccountStatementScreen(
         return headers to rows
     }
 
+    val saveStatementPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri: Uri? ->
+        val cs = selectedSummary ?: return@rememberLauncherForActivityResult
+        if (uri != null) {
+            val (h, r) = buildRows()
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                vm.pdfGenerator.generateReportPdf(
+                    output = out,
+                    title = "${strings.accountStatements} - ${cs.customer.fullName}",
+                    subtitle = "${cs.customer.phone} • ${cs.customer.accountNumber}",
+                    summaryPairs = listOf(
+                        strings.totalDebts to Formatters.formatAmount(cs.totalDebts, currency),
+                        strings.totalPayments to Formatters.formatAmount(cs.totalPayments, currency),
+                        strings.currentBalance to Formatters.formatAmount(cs.currentBalance, currency)
+                    ),
+                    headers = h,
+                    rows = r,
+                    isArabic = strings.isArabic
+                )
+            }
+            vm.postMessage(if (strings.isArabic) "تم حفظ كشف الحساب PDF" else "Account statement PDF saved")
+        }
+    }
     val saveCsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
         if (uri != null) {
             val (h, r) = buildRows()
@@ -439,55 +480,65 @@ fun AccountStatementScreen(
                         }
                         Text("${strings.currentBalance}: ${Formatters.formatAmount(cs.currentBalance, currency)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PrimaryActionButton(
-                                text = "PDF",
-                                icon = Icons.Default.PictureAsPdf,
-                                onClick = {
-                                    val file = vm.pdfGenerator.createTempExportFile("Statement_${cs.customer.id}.pdf")
-                                    val (h, r) = buildRows()
-                                    FileOutputStream(file).use { out ->
-                                        vm.pdfGenerator.generateReportPdf(
-                                            output = out,
-                                            title = "${strings.accountStatements} - ${cs.customer.fullName}",
-                                            subtitle = "${cs.customer.phone} • ${cs.customer.accountNumber}",
-                                            summaryPairs = listOf(
-                                                strings.totalDebts to Formatters.formatAmount(cs.totalDebts, currency),
-                                                strings.totalPayments to Formatters.formatAmount(cs.totalPayments, currency),
-                                                strings.currentBalance to Formatters.formatAmount(cs.currentBalance, currency)
-                                            ),
-                                            headers = h,
-                                            rows = r,
-                                            isArabic = strings.isArabic
-                                        )
-                                    }
-                                    vm.pdfGenerator.shareFile(file, "application/pdf", cs.customer.fullName)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            SecondaryActionButton(
-                                text = "CSV",
-                                icon = Icons.Default.TableChart,
-                                onClick = { saveCsvLauncher.launch("statement_${cs.customer.id}.csv") },
-                                modifier = Modifier.weight(1f)
-                            )
-                            SecondaryActionButton(
-                                text = strings.share,
-                                icon = Icons.Default.Share,
-                                onClick = {
-                                    val text = buildString {
-                                        appendLine("${strings.accountStatements}: ${cs.customer.fullName}")
-                                        appendLine("${strings.totalDebts}: ${Formatters.formatAmount(cs.totalDebts, currency)}")
-                                        appendLine("${strings.totalPayments}: ${Formatters.formatAmount(cs.totalPayments, currency)}")
-                                        appendLine("${strings.currentBalance}: ${Formatters.formatAmount(cs.currentBalance, currency)}")
-                                        statementTx.forEach { tx ->
-                                            appendLine("${Formatters.formatDate(tx.dateMillis, strings.isArabic)} | ${tx.type} | ${tx.amount} | Bal: ${tx.balanceAfter}")
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PrimaryActionButton(
+                                    text = if (strings.isArabic) "حفظ PDF" else "Save PDF",
+                                    icon = Icons.Default.SaveAlt,
+                                    onClick = { saveStatementPdfLauncher.launch("Statement_${cs.customer.id}.pdf") },
+                                    modifier = Modifier.weight(1f).testTag("save_account_statement_pdf_button")
+                                )
+                                SecondaryActionButton(
+                                    text = if (strings.isArabic) "مشاركة PDF" else "Share PDF",
+                                    icon = Icons.Default.PictureAsPdf,
+                                    onClick = {
+                                        val file = vm.pdfGenerator.createTempExportFile("Statement_${cs.customer.id}.pdf")
+                                        val (h, r) = buildRows()
+                                        FileOutputStream(file).use { out ->
+                                            vm.pdfGenerator.generateReportPdf(
+                                                output = out,
+                                                title = "${strings.accountStatements} - ${cs.customer.fullName}",
+                                                subtitle = "${cs.customer.phone} • ${cs.customer.accountNumber}",
+                                                summaryPairs = listOf(
+                                                    strings.totalDebts to Formatters.formatAmount(cs.totalDebts, currency),
+                                                    strings.totalPayments to Formatters.formatAmount(cs.totalPayments, currency),
+                                                    strings.currentBalance to Formatters.formatAmount(cs.currentBalance, currency)
+                                                ),
+                                                headers = h,
+                                                rows = r,
+                                                isArabic = strings.isArabic
+                                            )
                                         }
-                                    }
-                                    vm.pdfGenerator.shareText(text, cs.customer.fullName)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                                        vm.pdfGenerator.shareFile(file, "application/pdf", cs.customer.fullName)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SecondaryActionButton(
+                                    text = "CSV",
+                                    icon = Icons.Default.TableChart,
+                                    onClick = { saveCsvLauncher.launch("statement_${cs.customer.id}.csv") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SecondaryActionButton(
+                                    text = strings.share,
+                                    icon = Icons.Default.Share,
+                                    onClick = {
+                                        val text = buildString {
+                                            appendLine("${strings.accountStatements}: ${cs.customer.fullName}")
+                                            appendLine("${strings.totalDebts}: ${Formatters.formatAmount(cs.totalDebts, currency)}")
+                                            appendLine("${strings.totalPayments}: ${Formatters.formatAmount(cs.totalPayments, currency)}")
+                                            appendLine("${strings.currentBalance}: ${Formatters.formatAmount(cs.currentBalance, currency)}")
+                                            statementTx.forEach { tx ->
+                                                appendLine("${Formatters.formatDate(tx.dateMillis, strings.isArabic)} | ${tx.type} | ${tx.amount} | Bal: ${tx.balanceAfter}")
+                                            }
+                                        }
+                                        vm.pdfGenerator.shareText(text, cs.customer.fullName)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,14 +69,14 @@ fun AccountingStatementsScreen(
 ) {
     val strings = LocalAppStrings.current
     val semantic = LocalLedgerColors.current
+    val context = LocalContext.current
     val state by vm.accountingStatementsState.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
     var activeTab by remember { mutableStateOf(StatementTab.INCOME_STATEMENT) }
 
-    fun exportCurrentStatementPdf() {
-        val store = settings.storeName.ifBlank { "Smart Ledger" }
-        val (title, headers, rows, summaries) = when (activeTab) {
+    fun buildStatementPdfData(): Quad<String, List<String>, List<List<String>>, List<Pair<String, String>>> {
+        return when (activeTab) {
             StatementTab.INCOME_STATEMENT -> {
                 val pnl = state.incomeStatement
                 Quad(
@@ -223,20 +228,28 @@ fun AccountingStatementsScreen(
                 )
             }
         }
-        val file = vm.pdfGenerator.createTempExportFile("Statement_${activeTab.name}_${System.currentTimeMillis()}.pdf")
-        FileOutputStream(file).use { out ->
-            vm.pdfGenerator.generateReportPdf(
-                output = out,
-                title = title,
-                subtitle = "$store • ${Formatters.formatDate(System.currentTimeMillis(), strings.isArabic)}",
-                summaryPairs = summaries,
-                headers = headers,
-                rows = rows,
-                isArabic = strings.isArabic,
-                storeName = store
-            )
+    }
+
+    fun writeStatementPdf(out: java.io.OutputStream) {
+        val store = settings.storeName.ifBlank { "Smart Ledger" }
+        val (title, headers, rows, summaries) = buildStatementPdfData()
+        vm.pdfGenerator.generateReportPdf(
+            output = out,
+            title = title,
+            subtitle = "$store • ${Formatters.formatDate(System.currentTimeMillis(), strings.isArabic)}",
+            summaryPairs = summaries,
+            headers = headers,
+            rows = rows,
+            isArabic = strings.isArabic,
+            storeName = store
+        )
+    }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri: Uri? ->
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.use { out -> writeStatementPdf(out) }
+            vm.postMessage(if (strings.isArabic) "تم حفظ القائمة المالية بصيغة PDF" else "Financial statement PDF saved")
         }
-        vm.pdfGenerator.shareFile(file, "application/pdf", title)
     }
 
     LazyColumn(
@@ -246,12 +259,25 @@ fun AccountingStatementsScreen(
     ) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(strings.accountingStatements, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                IconButton(
-                    onClick = { exportCurrentStatementPdf() },
-                    modifier = Modifier.testTag("export_statement_pdf_btn")
-                ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = strings.exportPdf, tint = MaterialTheme.colorScheme.primary)
+                Text(strings.accountingStatements, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Row {
+                    IconButton(
+                        onClick = { savePdfLauncher.launch("Statement_${activeTab.name}_${System.currentTimeMillis()}.pdf") },
+                        modifier = Modifier.testTag("save_statement_pdf_btn")
+                    ) {
+                        Icon(Icons.Default.SaveAlt, contentDescription = if (strings.isArabic) "حفظ PDF" else "Save PDF", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(
+                        onClick = {
+                            val title = buildStatementPdfData().first
+                            val file = vm.pdfGenerator.createTempExportFile("Statement_${activeTab.name}_${System.currentTimeMillis()}.pdf")
+                            FileOutputStream(file).use { out -> writeStatementPdf(out) }
+                            vm.pdfGenerator.shareFile(file, "application/pdf", title)
+                        },
+                        modifier = Modifier.testTag("export_statement_pdf_btn")
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = strings.exportPdf, tint = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }

@@ -50,6 +50,7 @@ import com.example.cloud.CloudBackupSnapshot
 import com.example.cloud.DriveBackupFile
 import com.example.cloud.GoogleAuthHelper
 import com.example.cloud.GoogleSignInButton
+import com.example.cloud.findActivity
 import com.example.ui.CloudUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.ConfirmActionDialog
@@ -73,6 +74,7 @@ fun CloudSyncScreen(
     val strings = LocalAppStrings.current
     val semantic = LocalLedgerColors.current
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
 
     val firebaseUser by vm.firebaseUser.collectAsStateWithLifecycle()
@@ -91,7 +93,7 @@ fun CloudSyncScreen(
     val driveConsentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { res ->
-        vm.onGoogleDriveConsentResult(res.data, uploadBackup = true)
+        vm.onGoogleDriveConsentResult(res.data, uploadBackup = true, activity = activity)
     }
 
     LaunchedEffect(driveConsentIntent) {
@@ -297,13 +299,13 @@ fun CloudSyncScreen(
                         PrimaryActionButton(
                             text = if (strings.isArabic) "نسخ احتياطي إلى Drive" else "Backup to Drive",
                             icon = Icons.Default.CloudUpload,
-                            onClick = { vm.syncWithGoogleDrive(uploadBackup = true) },
+                            onClick = { vm.syncWithGoogleDrive(uploadBackup = true, activity = activity) },
                             modifier = Modifier.weight(1f).testTag("sync_drive_upload_btn")
                         )
                         SecondaryActionButton(
                             text = if (strings.isArabic) "تحديث القائمة" else "List Drive",
                             icon = Icons.Default.CloudSync,
-                            onClick = { vm.syncWithGoogleDrive(uploadBackup = false) },
+                            onClick = { vm.syncWithGoogleDrive(uploadBackup = false, activity = activity) },
                             modifier = Modifier.weight(1f).testTag("sync_drive_list_btn")
                         )
                     }
@@ -401,7 +403,7 @@ fun CloudSyncScreen(
                 onRequestSensitiveAuth(
                     if (strings.isArabic) "تأكيد البصمة لاستعادة Google Drive" else "Verify biometrics to restore Google Drive backup"
                 ) {
-                    vm.restoreFromGoogleDriveFile(file)
+                    vm.restoreFromGoogleDriveFile(file, activity = activity)
                 }
             },
             onDismiss = { pendingDriveRestore = null }

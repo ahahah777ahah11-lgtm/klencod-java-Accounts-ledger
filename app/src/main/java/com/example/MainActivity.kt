@@ -5,14 +5,19 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -33,11 +38,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -54,7 +62,9 @@ import com.example.notifications.NotificationHelper
 import com.example.security.BiometricAuthHelper
 import com.example.security.BiometricCapabilityStatus
 import com.example.ui.MainViewModel
+import com.example.ui.components.LedgerCard
 import com.example.ui.components.LedgerTopBar
+import com.example.ui.components.PrimaryActionButton
 import com.example.ui.navigation.*
 import com.example.ui.screens.*
 import com.example.ui.theme.LocalAppIcons
@@ -81,8 +91,8 @@ class MainActivity : FragmentActivity() {
                 onRequestBiometricUnlock = { isArabic ->
                     triggerBiometricUnlock(vm, isArabic)
                 },
-                onVerifySensitiveAction = { isArabic, subtitle, onVerified ->
-                    verifySensitiveAction(vm, isArabic, subtitle, onVerified)
+                onVerifySensitiveAction = { isArabic, subtitle, forcePrompt, onVerified ->
+                    verifySensitiveAction(vm, isArabic, subtitle, forcePrompt, onVerified)
                 }
             )
         }
@@ -127,9 +137,11 @@ class MainActivity : FragmentActivity() {
         vm: MainViewModel,
         isArabic: Boolean,
         subtitle: String,
+        forcePrompt: Boolean = false,
         onVerified: () -> Unit
     ) {
-        val requireGate = vm.syncPreferences.value.requireBiometricForSensitiveActions ||
+        val requireGate = forcePrompt ||
+            vm.syncPreferences.value.requireBiometricForSensitiveActions ||
             vm.settings.value.biometricLockEnabled
         if (!requireGate) {
             onVerified()
@@ -137,6 +149,9 @@ class MainActivity : FragmentActivity() {
         }
         val status = BiometricAuthHelper.checkBiometricStatus(this)
         if (status != BiometricCapabilityStatus.AVAILABLE) {
+            if (forcePrompt) {
+                vm.postMessage(BiometricAuthHelper.statusLabel(status, isArabic))
+            }
             onVerified()
             return
         }
@@ -167,13 +182,15 @@ fun SmartLedgerAppRoot(
     pendingDeepLink: Pair<String, Long>? = null,
     onDeepLinkConsumed: () -> Unit = {},
     onRequestBiometricUnlock: (Boolean) -> Unit = {},
-    onVerifySensitiveAction: (Boolean, String, () -> Unit) -> Unit = { _, _, action -> action() }
+    onVerifySensitiveAction: (Boolean, String, Boolean, () -> Unit) -> Unit = { _, _, _, action -> action() }
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val syncPrefs by vm.syncPreferences.collectAsStateWithLifecycle()
     val uiMessage by vm.uiMessage.collectAsStateWithLifecycle()
     val isAppLocked by vm.isAppLocked.collectAsStateWithLifecycle()
     val unreadNotifications by vm.unreadNotificationCount.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var dashboardUnlocked by remember { mutableStateOf(false) }
 
     val isArabic = settings.languageCode != "en"
     val appStrings = if (isArabic) ArabicStrings else EnglishStrings
@@ -309,7 +326,10 @@ fun SmartLedgerAppRoot(
                                 actions = {
                                     if ((settings.pinLockEnabled && settings.pinCodeHash.isNotBlank()) || settings.biometricLockEnabled) {
                                         IconButton(
-                                            onClick = { vm.lockAppNow() },
+                                            onClick = {
+                                                dashboardUnlocked = false
+                                                vm.lockAppNow()
+                                            },
                                             modifier = Modifier.testTag("top_bar_lock_button")
                                         ) {
                                             Icon(
@@ -424,7 +444,24 @@ fun SmartLedgerAppRoot(
                                     .align(Alignment.Top)
                             ) {
                                 composable<HomeRoute> { HomeScreen(vm = vm, onNavigate = ::navigateTo) }
-                                composable<DashboardRoute> { DashboardScreen(vm = vm, onNavigate = ::navigateTo) }
+                                composable<DashboardRoute> {
+                                    BiometricProtectedSection(
+                                        isProtected = syncPrefs.requireBiometricForDashboard,
+                                        isUnlocked = dashboardUnlocked,
+                                        isArabic = isArabic,
+                                        title = if (isArabic) "حماية لوحة التحكم المالية" else "Financial Dashboard Protected",
+                                        subtitle = if (isArabic) "تحقق بالبصمة أو الوجه لعرض الرسوم البيانية والبيانات المالية الحساسة" else "Authenticate with fingerprint or face recognition to view the financial dashboard",
+                                        onRequestAuth = {
+                                            onVerifySensitiveAction(
+                                                isArabic,
+                                                if (isArabic) "التحقق لفتح لوحة التحكم المالية" else "Verify biometrics to open Financial Dashboard",
+                                                true
+                                            ) { dashboardUnlocked = true }
+                                        }
+                                    ) {
+                                        DashboardScreen(vm = vm, onNavigate = ::navigateTo)
+                                    }
+                                }
                                 composable<CustomersRoute> { CustomerListScreen(vm = vm, onNavigate = ::navigateTo) }
                                 composable<CustomerGroupsRoute> { CustomerGroupsScreen(vm = vm, onNavigate = ::navigateTo) }
                                 composable<AddCustomerRoute> {
@@ -470,18 +507,65 @@ fun SmartLedgerAppRoot(
                                 }
                                 composable<SmsHubRoute> { SmsHubScreen(vm = vm, onNavigate = ::navigateTo) }
                                 composable<TransfersRoute> { TransfersScreen(vm = vm) }
-                                composable<InvoicesRoute> { InvoicesScreen(vm = vm) }
-                                composable<VouchersRoute> { VouchersScreen(vm = vm) }
+                                composable<InvoicesRoute> { backEntry ->
+                                    val args = backEntry.toRoute<InvoicesRoute>()
+                                    InvoicesScreen(
+                                        vm = vm,
+                                        preselectedCustomerId = args.customerId,
+                                        initialOpenNewForm = args.openNewForm
+                                    )
+                                }
+                                composable<VouchersRoute> { backEntry ->
+                                    val args = backEntry.toRoute<VouchersRoute>()
+                                    VouchersScreen(
+                                        vm = vm,
+                                        preselectedCustomerId = args.customerId,
+                                        initialVoucherType = args.voucherType,
+                                        initialOpenNewForm = args.openNewForm
+                                    )
+                                }
                                 composable<AccountsRoute> { AccountsScreen(vm = vm) }
                                 composable<ProductsRoute> { ProductsScreen(vm = vm) }
                                 composable<InventoryRoute> { InventoryScreen(vm = vm) }
                                 composable<CurrenciesRoute> { CurrenciesScreen(vm = vm) }
                                 composable<ExpensesIncomeRoute> { ExpensesIncomeScreen(vm = vm) }
                                 composable<ReportsRoute> { ReportsScreen(vm = vm) }
-                                composable<AccountingStatementsRoute> { AccountingStatementsScreen(vm = vm, onNavigate = ::navigateTo) }
+                                composable<AccountingStatementsRoute> {
+                                    BiometricProtectedSection(
+                                        isProtected = syncPrefs.requireBiometricForDashboard,
+                                        isUnlocked = dashboardUnlocked,
+                                        isArabic = isArabic,
+                                        title = if (isArabic) "حماية القوائم المالية" else "Financial Statements Protected",
+                                        subtitle = if (isArabic) "تحقق بالبصمة لعرض القوائم المالية الحساسة" else "Authenticate with biometrics to access sensitive accounting statements",
+                                        onRequestAuth = {
+                                            onVerifySensitiveAction(
+                                                isArabic,
+                                                if (isArabic) "التحقق لفتح القوائم المالية" else "Verify biometrics to open Accounting Statements",
+                                                true
+                                            ) { dashboardUnlocked = true }
+                                        }
+                                    ) {
+                                        AccountingStatementsScreen(vm = vm, onNavigate = ::navigateTo)
+                                    }
+                                }
                                 composable<AccountStatementRoute> { backEntry ->
                                     val args = backEntry.toRoute<AccountStatementRoute>()
-                                    AccountStatementScreen(vm = vm, preselectedCustomerId = args.customerId)
+                                    BiometricProtectedSection(
+                                        isProtected = syncPrefs.requireBiometricForDashboard,
+                                        isUnlocked = dashboardUnlocked,
+                                        isArabic = isArabic,
+                                        title = if (isArabic) "حماية كشوف الحساب" else "Customer Statement Protected",
+                                        subtitle = if (isArabic) "تحقق بالبصمة لعرض كشوف الحساب الحساسة" else "Authenticate with biometrics to access customer account statements",
+                                        onRequestAuth = {
+                                            onVerifySensitiveAction(
+                                                isArabic,
+                                                if (isArabic) "التحقق لفتح كشف الحساب" else "Verify biometrics to open Account Statement",
+                                                true
+                                            ) { dashboardUnlocked = true }
+                                        }
+                                    ) {
+                                        AccountStatementScreen(vm = vm, preselectedCustomerId = args.customerId)
+                                    }
                                 }
                                 composable<DbImportRoute> { DbImportScreen(vm = vm) }
                                 composable<ExcelCsvImportRoute> { ExcelCsvImportScreen(vm = vm) }
@@ -492,7 +576,7 @@ fun SmartLedgerAppRoot(
                                         vm = vm,
                                         onNavigate = ::navigateTo,
                                         onRequestSensitiveAuth = { subtitle, action ->
-                                            onVerifySensitiveAction(isArabic, subtitle, action)
+                                            onVerifySensitiveAction(isArabic, subtitle, false, action)
                                         }
                                     )
                                 }
@@ -500,7 +584,7 @@ fun SmartLedgerAppRoot(
                                     CloudSyncScreen(
                                         vm = vm,
                                         onRequestSensitiveAuth = { subtitle, action ->
-                                            onVerifySensitiveAction(isArabic, subtitle, action)
+                                            onVerifySensitiveAction(isArabic, subtitle, false, action)
                                         }
                                     )
                                 }
@@ -526,6 +610,65 @@ fun SmartLedgerAppRoot(
                         onBiometricRequest = { onRequestBiometricUnlock(isArabic) }
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BiometricProtectedSection(
+    isProtected: Boolean,
+    isUnlocked: Boolean,
+    isArabic: Boolean,
+    title: String,
+    subtitle: String,
+    onRequestAuth: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    if (!isProtected || isUnlocked) {
+        content()
+        return
+    }
+    LaunchedEffect(Unit) {
+        onRequestAuth()
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        LedgerCard(modifier = Modifier.widthIn(max = 420.dp)) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Fingerprint,
+                    contentDescription = title,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(48.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                PrimaryActionButton(
+                    text = if (isArabic) "تحقق بالبصمة للمتابعة" else "Unlock with Biometrics",
+                    icon = Icons.Filled.Fingerprint,
+                    onClick = onRequestAuth,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("biometric_gate_unlock_btn")
+                )
             }
         }
     }
