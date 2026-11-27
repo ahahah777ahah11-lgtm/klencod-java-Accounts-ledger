@@ -1,11 +1,5 @@
 <resources>
     <string name="app_name">Smart Ledger</string>
-    <string name="app_subtitle">Accounts, Debts &amp; Financial Ledger</string>
-    <string name="nav_home">Home</string>
-    <string name="nav_dashboard">Dashboard</string>
-    <string name="nav_customers">Customers</string>
-    <string name="nav_operations">Operations</string>
-    <string name="nav_more">More</string>
     <string name="notification_channel_overdue">Overdue Debt Reminders</string>
     <string name="notification_channel_overdue_desc">Notifications for overdue customer balances and scheduled reminders</string>
 </resources>

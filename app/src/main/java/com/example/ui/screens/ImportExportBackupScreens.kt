@@ -98,7 +98,10 @@ fun DbImportScreen(vm: MainViewModel) {
         else
             "Read-only inspection of .db, .sqlite, and .sqlite3 files with PRAGMA integrity_check, automatic table role identification, column detection, and relational linking.",
         primaryButtonLabel = if (strings.isArabic) "اختيار قاعدة بيانات (.db / .sqlite / .sqlite3)" else "Select SQLite (.db / .sqlite / .sqlite3)",
-        onPickPrimary = { picker.launch(arrayOf("*/*")) },
+        onPickPrimary = {
+            vm.suppressNextBackgroundLock()
+            picker.launch(arrayOf("*/*"))
+        },
         isBusy = isBusy,
         sqliteInspection = inspection,
         preview = preview?.takeIf { it.fileType == "SQLITE" },
@@ -155,6 +158,7 @@ fun ExcelCsvImportScreen(vm: MainViewModel) {
             "Unified import for CSV, XLSX, XLS, JSON, PDF (text + OCR), and image OCR via ML Kit Text Recognition & Gemini AI.",
         primaryButtonLabel = if (strings.isArabic) "اختيار ملف (CSV / Excel / JSON)" else "Select Data File (CSV / XLSX / XLS / JSON)",
         onPickPrimary = {
+            vm.suppressNextBackgroundLock()
             dataFilePicker.launch(
                 arrayOf(
                     "text/csv",
@@ -168,13 +172,18 @@ fun ExcelCsvImportScreen(vm: MainViewModel) {
             )
         },
         secondaryPdfLabel = if (strings.isArabic) "استيراد ملف PDF" else "Import PDF Document",
-        onPickPdf = { pdfPicker.launch(arrayOf("application/pdf", "*/*")) },
+        onPickPdf = {
+            vm.suppressNextBackgroundLock()
+            pdfPicker.launch(arrayOf("application/pdf", "*/*"))
+        },
         secondaryOcrLabel = if (strings.isArabic) "مسح صورة (OCR)" else "Scan Image (OCR)",
         onPickOcrImage = {
+            vm.suppressNextBackgroundLock()
             ocrPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         },
         secondaryCameraLabel = if (strings.isArabic) "تصوير فاتورة بالكاميرا (OCR)" else "Capture Paper Record (Camera)",
         onPickOcrCamera = {
+            vm.suppressNextBackgroundLock()
             val uri = vm.createOcrCameraCaptureUri()
             pendingCameraUri = uri
             ocrCameraLauncher.launch(uri)
@@ -600,6 +609,18 @@ private fun SqliteInspectionCard(
                     text = if (inspection.integrityOk) "PRAGMA OK • v${inspection.schemaVersion}" else "Integrity Alert",
                     textColor = if (inspection.integrityOk) semantic.success else semantic.danger,
                     backgroundColor = if (inspection.integrityOk) semantic.successContainer else semantic.dangerContainer
+                )
+            }
+
+            if (inspection.deletedPreviousFilesCount > 0) {
+                StatusPill(
+                    text = if (isArabic) {
+                        "تم حذف ${inspection.deletedPreviousFilesCount} ملف مستورد سابق"
+                    } else {
+                        "Cleared ${inspection.deletedPreviousFilesCount} previously imported file(s)"
+                    },
+                    textColor = semantic.success,
+                    backgroundColor = semantic.successContainer
                 )
             }
 

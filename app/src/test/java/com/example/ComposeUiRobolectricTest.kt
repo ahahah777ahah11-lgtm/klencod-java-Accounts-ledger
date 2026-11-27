@@ -19,6 +19,8 @@ class ComposeUiRobolectricTest {
 
     @Test
     fun `home screen and bottom navigation tabs work across screens`() {
+        val vm = androidx.lifecycle.ViewModelProvider(composeRule.activity)[com.example.ui.MainViewModel::class.java]
+        vm.unlockWithBiometric()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_home").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_dashboard").assertIsDisplayed()

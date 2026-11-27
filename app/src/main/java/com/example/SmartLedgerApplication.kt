@@ -11,6 +11,7 @@ import com.example.importexport.DataImportService
 import com.example.importexport.DatabaseSchemaValidator
 import com.example.importexport.DocumentImportExtractor
 import com.example.importexport.ImportEngine
+import com.example.importexport.ItemsExcelImporter
 import com.example.importexport.SqliteImporter
 import com.example.importexport.TabularCodec
 import com.example.notifications.NotificationHelper
@@ -47,6 +48,7 @@ class SmartLedgerApplication : Application(), Configuration.Provider {
     val importEngine: ImportEngine by lazy { ImportEngine(database, repository) }
     val sqliteImporter: SqliteImporter by lazy { SqliteImporter(this) }
     val tabularCodec: TabularCodec by lazy { TabularCodec(this) }
+    val itemsExcelImporter: ItemsExcelImporter by lazy { ItemsExcelImporter() }
     val documentExtractor: DocumentImportExtractor by lazy { DocumentImportExtractor(this) }
     val ocrModule: PaperInvoiceOcrModule by lazy { PaperInvoiceOcrModule(this, documentExtractor) }
     val schemaValidator: DatabaseSchemaValidator by lazy { DatabaseSchemaValidator(database) }

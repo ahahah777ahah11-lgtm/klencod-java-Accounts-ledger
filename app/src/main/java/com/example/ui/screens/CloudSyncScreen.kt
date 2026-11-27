@@ -99,6 +99,7 @@ fun CloudSyncScreen(
     LaunchedEffect(driveConsentIntent) {
         val intentSender = driveConsentIntent?.intentSender ?: return@LaunchedEffect
         vm.clearDriveConsentPrompt()
+        vm.suppressNextBackgroundLock()
         driveConsentLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
     }
 

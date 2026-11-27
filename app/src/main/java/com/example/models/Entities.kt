@@ -391,7 +391,7 @@ data class SettingsEntity(
     val notificationImportance: String = "DEFAULT",
     val pinLockEnabled: Boolean = false,
     val pinCodeHash: String = "",
-    val biometricLockEnabled: Boolean = false,
+    val biometricLockEnabled: Boolean = true,
     val homeShortcutsJson: String = "[]"
 )
 
@@ -481,12 +481,33 @@ data class ImportHistoryEntity(
 
 @Serializable
 @Entity(
+    tableName = "suppliers",
+    indices = [Index(value = ["name"]), Index(value = ["phone"])]
+)
+data class SupplierEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phone: String = "",
+    val companyName: String = "",
+    val email: String = "",
+    val address: String = "",
+    val taxNumber: String = "",
+    val openingBalance: Double = 0.0,
+    val notes: String = "",
+    val status: String = "ACTIVE",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(
     tableName = "products",
-    indices = [Index(value = ["name"]), Index(value = ["sku"])]
+    indices = [Index(value = ["name"]), Index(value = ["sku"]), Index(value = ["supplierId"])]
 )
 data class ProductEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val sku: String = "",
+    val barcode: String = "",
     val name: String,
     val category: String = "General",
     val unit: String = "PCS",
@@ -494,6 +515,8 @@ data class ProductEntity(
     val sellPrice: Double = 0.0,
     val stockQuantity: Double = 0.0,
     val minStockAlert: Double = 5.0,
+    val supplierId: Long? = null,
+    val supplierName: String = "",
     val notes: String = "",
     val updatedAtMillis: Long = System.currentTimeMillis()
 )

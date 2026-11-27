@@ -91,7 +91,10 @@ data class AppStrings(
     val globalSearch: String,
     val ocrScanner: String,
     val accountingStatements: String,
-    val cloudSync: String
+    val cloudSync: String,
+    val suppliers: String,
+    val itemsExcelImport: String,
+    val enterItems: String
 )
 
 val ArabicStrings = AppStrings(
@@ -183,7 +186,10 @@ val ArabicStrings = AppStrings(
     globalSearch = "البحث الشامل",
     ocrScanner = "ماسح الفواتير والسجلات OCR",
     accountingStatements = "القوائم المالية والميزانية",
-    cloudSync = "المزامنة السحابية و Drive"
+    cloudSync = "المزامنة السحابية و Drive",
+    suppliers = "إدارة الموردين",
+    itemsExcelImport = "استيراد الأصناف من Excel",
+    enterItems = "إدخال الأصناف"
 )
 
 val EnglishStrings = AppStrings(
@@ -275,7 +281,10 @@ val EnglishStrings = AppStrings(
     globalSearch = "Global Search",
     ocrScanner = "Paper OCR Scanner",
     accountingStatements = "Financial Statements",
-    cloudSync = "Cloud Sync & Drive"
+    cloudSync = "Cloud Sync & Drive",
+    suppliers = "Suppliers",
+    itemsExcelImport = "Import Items (Excel)",
+    enterItems = "Enter Items"
 )
 
 val LocalAppStrings = staticCompositionLocalOf { ArabicStrings }

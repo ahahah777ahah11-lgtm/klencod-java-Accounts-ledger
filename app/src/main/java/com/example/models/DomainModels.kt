@@ -293,7 +293,8 @@ data class AppBackupPayload(
     val vouchers: List<VoucherEntity> = emptyList(),
     val expensesIncome: List<ExpenseIncomeEntity> = emptyList(),
     val categoryBudgets: List<CategoryBudgetEntity> = emptyList(),
-    val recurringInvoices: List<RecurringInvoiceEntity> = emptyList()
+    val recurringInvoices: List<RecurringInvoiceEntity> = emptyList(),
+    val suppliers: List<SupplierEntity> = emptyList()
 )
 
 data class BackupPreview(

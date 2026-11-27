@@ -144,7 +144,7 @@ class AdvancedFeaturesRobolectricTest {
             v1.close()
 
             val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-                .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
+                .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -159,10 +159,13 @@ class AdvancedFeaturesRobolectricTest {
                 assertEquals("متجر الأصيل", settings.storeName)
                 assertEquals(20, settings.batchSizeLimit)
                 assertEquals("FILLED", settings.iconStyle)
+                assertTrue(settings.biometricLockEnabled)
 
-                // New v2 tables work seamlessly
+                // New v2 & v5 tables work seamlessly
                 val groupId = migratedRepo.saveCustomerGroup(CustomerGroupEntity(name = "كبار العملاء", memberIdsCsv = "1"))
                 assertTrue(groupId > 0)
+                val supplierId = migratedRepo.saveSupplier(com.example.models.SupplierEntity(name = "مورد النخبة", phone = "0550001122"))
+                assertTrue(supplierId > 0)
             } finally {
                 migratedDb.close()
             }

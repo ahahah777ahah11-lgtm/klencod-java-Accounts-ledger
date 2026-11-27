@@ -293,6 +293,8 @@ class ComprehensiveFeaturesRobolectricTest {
     @Test
     fun `compose UI verifies customer invoice and receipt actions, customer search, recurring form, dashboard charts, and settings controls`() {
         val verticalScroller = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        val vm = androidx.lifecycle.ViewModelProvider(composeRule.activity)[com.example.ui.MainViewModel::class.java]
+        vm.unlockWithBiometric()
         composeRule.waitForIdle()
 
         // 1. Dashboard shows Daily Backup card & Vico Monthly Trends chart
@@ -307,12 +309,22 @@ class ComprehensiveFeaturesRobolectricTest {
 
         // 2. Create customer -> CustomerDetailsScreen exposes Invoice & Receipt Bond actions
         composeRule.onNodeWithTag("nav_customers").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Thread.sleep(25)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasTestTag("fab_add_customer"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("fab_add_customer").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Thread.sleep(25)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasTestTag("customer_name_input"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
 
-        composeRule.onNodeWithTag("customer_name_input").performTextInput("Nadia Commerce")
-        composeRule.onNodeWithTag("customer_phone_input").performTextInput("0551239876")
+        composeRule.onNodeWithTag("customer_name_input").performScrollTo().performTextInput("Nadia Commerce")
+        composeRule.onNodeWithTag("customer_phone_input").performScrollTo().performTextInput("0551239876")
         composeRule.onNode(verticalScroller).performScrollToNode(hasTestTag("save_customer_button"))
         composeRule.onNodeWithTag("save_customer_button").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 8_000) {
@@ -345,7 +357,12 @@ class ComprehensiveFeaturesRobolectricTest {
 
         composeRule.onNode(verticalScroller).performScrollToNode(hasTestTag("customer_selector_field"))
         composeRule.onNodeWithTag("customer_selector_field").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Thread.sleep(25)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasTestTag("customer_selector_search_input"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("customer_selector_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("customer_selector_search_input").performTextInput("Nadia")
         composeRule.waitForIdle()
@@ -368,10 +385,20 @@ class ComprehensiveFeaturesRobolectricTest {
 
         // 4. Settings exposes Dashboard Biometric lock toggle & Category Spending Limits card
         composeRule.onNodeWithTag("nav_more").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Thread.sleep(25)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasTestTag("more_sms_hub"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNode(verticalScroller).performScrollToNode(hasTestTag("more_settings"))
-        composeRule.onNodeWithTag("more_settings").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("more_settings").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Thread.sleep(25)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasTestTag("more_settings")).fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodes(verticalScroller).fetchSemanticsNodes().isNotEmpty()
+        }
 
         composeRule.onNode(verticalScroller)
             .performScrollToNode(hasTestTag("settings_dashboard_biometric_switch"))
@@ -385,21 +412,32 @@ class ComprehensiveFeaturesRobolectricTest {
     @Test
     fun `ml kit receipt ocr prefill opens new invoice form and populates merchant, date, and total`() {
         val verticalScroller = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        val vm = androidx.lifecycle.ViewModelProvider(composeRule.activity)[com.example.ui.MainViewModel::class.java]
+        vm.unlockWithBiometric()
         composeRule.waitForIdle()
 
         // Navigate to Invoices via Home shortcut
         composeRule.onNode(verticalScroller).performScrollToNode(hasTestTag("home_invoices"))
         composeRule.onNodeWithTag("home_invoices").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Thread.sleep(25)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasTestTag("invoice_new_toggle_btn"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
 
         // Open New Invoice form and verify receipt camera/gallery scan buttons are visible
         composeRule.onNodeWithTag("invoice_new_toggle_btn").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("invoice_scan_receipt_camera_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("invoice_scan_receipt_gallery_btn").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Thread.sleep(25)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasTestTag("invoice_scan_receipt_camera_btn"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("invoice_scan_receipt_camera_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("invoice_scan_receipt_gallery_btn").performScrollTo().assertIsDisplayed()
 
         // Run ML Kit structured receipt parser on sample receipt text and populate draft via ViewModel
-        val vm = androidx.lifecycle.ViewModelProvider(composeRule.activity)[com.example.ui.MainViewModel::class.java]
         val parsed = vm.ocrModule.structureRecognizedText(
             rawText = """
                 FRESH MARKET BAKERY

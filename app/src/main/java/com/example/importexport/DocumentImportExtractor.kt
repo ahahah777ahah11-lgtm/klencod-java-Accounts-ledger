@@ -9,6 +9,8 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import com.example.utils.Formatters
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
@@ -143,7 +145,7 @@ class DocumentImportExtractor(private val context: Context) {
                     val scale = (1400f / page.width.coerceAtLeast(1)).coerceIn(1f, 2.5f)
                     val w = (page.width * scale).toInt().coerceAtLeast(1)
                     val h = (page.height * scale).toInt().coerceAtLeast(1)
-                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    val bmp = createBitmap(w, h)
                     Canvas(bmp).drawColor(Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     if (i == 0) firstBitmap = bmp
@@ -174,7 +176,7 @@ class DocumentImportExtractor(private val context: Context) {
                 val scale = (1100f / page.width.coerceAtLeast(1)).coerceIn(0.8f, 2f)
                 val w = (page.width * scale).toInt().coerceAtLeast(1)
                 val h = (page.height * scale).toInt().coerceAtLeast(1)
-                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val bmp = createBitmap(w, h)
                 Canvas(bmp).drawColor(Color.WHITE)
                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 bmp
@@ -252,7 +254,7 @@ class DocumentImportExtractor(private val context: Context) {
         val scale = maxDimension.toFloat() / maxSide.toFloat()
         val w = (decoded.width * scale).toInt().coerceAtLeast(1)
         val h = (decoded.height * scale).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(decoded, w, h, true).also {
+        return decoded.scale(w, h).also {
             if (it != decoded) decoded.recycle()
         }
     }

@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -40,92 +41,278 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.PrimaryActionButton
+import com.example.ui.components.SecondaryActionButton
 import com.example.ui.components.StatusPill
+import com.example.ui.navigation.ItemsExcelImportRoute
+import com.example.ui.navigation.SuppliersRoute
 import com.example.ui.theme.LocalLedgerColors
 import com.example.utils.Formatters
 import com.example.utils.LocalAppStrings
 
 @Composable
-fun ProductsScreen(vm: MainViewModel) {
+fun ProductsScreen(
+    vm: MainViewModel,
+    preselectedSupplierId: Long = -1L,
+    onNavigate: (Any) -> Unit = {}
+) {
     val strings = LocalAppStrings.current
+    val semantic = LocalLedgerColors.current
     val products by vm.products.collectAsStateWithLifecycle()
+    val suppliers by vm.suppliers.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
 
     var editingId by remember { mutableStateOf<Long?>(null) }
     var name by remember { mutableStateOf("") }
     var sku by remember { mutableStateOf("") }
+    var barcode by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("General") }
+    var unit by remember { mutableStateOf("PCS") }
     var costText by remember { mutableStateOf("") }
     var sellText by remember { mutableStateOf("") }
     var stockText by remember { mutableStateOf("0") }
     var minStockText by remember { mutableStateOf("5") }
+    var notes by remember { mutableStateOf("") }
+    var selectedSupplierId by remember(preselectedSupplierId) {
+        mutableStateOf(preselectedSupplierId.takeIf { it > 0L })
+    }
+    var searchQuery by remember { mutableStateOf("") }
+    var filterSupplierId by remember(preselectedSupplierId) {
+        mutableStateOf(preselectedSupplierId.takeIf { it > 0L })
+    }
+
+    val filteredProducts = remember(products, searchQuery, filterSupplierId) {
+        val q = searchQuery.trim().lowercase()
+        products.filter { p ->
+            val matchesSupplier = filterSupplierId == null || p.supplierId == filterSupplierId
+            val matchesQuery = q.isBlank() ||
+                p.name.lowercase().contains(q) ||
+                p.sku.lowercase().contains(q) ||
+                p.barcode.lowercase().contains(q) ||
+                p.category.lowercase().contains(q) ||
+                p.supplierName.lowercase().contains(q)
+            matchesSupplier && matchesQuery
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { Text(strings.products, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
+        item {
+            Text(strings.enterItems, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryActionButton(
+                    text = strings.suppliers,
+                    icon = Icons.Default.Star,
+                    onClick = { onNavigate(SuppliersRoute) },
+                    modifier = Modifier.weight(1f).testTag("products_suppliers_btn")
+                )
+                SecondaryActionButton(
+                    text = strings.itemsExcelImport,
+                    icon = Icons.Default.Add,
+                    onClick = { onNavigate(ItemsExcelImportRoute) },
+                    modifier = Modifier.weight(1f).testTag("products_excel_import_btn")
+                )
+            }
+        }
         item {
             LedgerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(name, { name = it }, label = { Text(if (strings.isArabic) "اسم المنتج *" else "Product Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = if (editingId != null) (if (strings.isArabic) "تعديل الصنف" else "Edit Item") else (if (strings.isArabic) "إدخال صنف جديد" else "Enter New Item"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(if (strings.isArabic) "اسم الصنف *" else "Item Name *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("product_name_input")
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(sku, { sku = it }, label = { Text("SKU") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(category, { category = it }, label = { Text(strings.category) }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = sku,
+                            onValueChange = { sku = it },
+                            label = { Text("SKU") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("product_sku_input")
+                        )
+                        OutlinedTextField(
+                            value = barcode,
+                            onValueChange = { barcode = it },
+                            label = { Text(if (strings.isArabic) "الباركود" else "Barcode") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("product_barcode_input")
+                        )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(costText, { costText = it }, label = { Text(if (strings.isArabic) "التكلفة" else "Cost") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(sellText, { sellText = it }, label = { Text(if (strings.isArabic) "سعر البيع" else "Sell Price") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = category,
+                            onValueChange = { category = it },
+                            label = { Text(strings.category) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("product_category_input")
+                        )
+                        OutlinedTextField(
+                            value = unit,
+                            onValueChange = { unit = it },
+                            label = { Text(if (strings.isArabic) "الوحدة" else "Unit") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("product_unit_input")
+                        )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(stockText, { stockText = it }, label = { Text(if (strings.isArabic) "الرصيد الافتتاحي" else "Initial Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(minStockText, { minStockText = it }, label = { Text(if (strings.isArabic) "حد التنبيه" else "Low Alert") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = costText,
+                            onValueChange = { costText = it },
+                            label = { Text(if (strings.isArabic) "التكلفة" else "Cost Price") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("product_cost_input")
+                        )
+                        OutlinedTextField(
+                            value = sellText,
+                            onValueChange = { sellText = it },
+                            label = { Text(if (strings.isArabic) "سعر البيع" else "Sell Price") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("product_sell_input")
+                        )
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = stockText,
+                            onValueChange = { stockText = it },
+                            label = { Text(if (strings.isArabic) "الكمية" else "Initial Stock") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("product_stock_input")
+                        )
+                        OutlinedTextField(
+                            value = minStockText,
+                            onValueChange = { minStockText = it },
+                            label = { Text(if (strings.isArabic) "حد التنبيه" else "Low Alert") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (suppliers.isNotEmpty()) {
+                        Text(if (strings.isArabic) "المورد:" else "Supplier:", style = MaterialTheme.typography.labelLarge)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = selectedSupplierId == null,
+                                onClick = { selectedSupplierId = null },
+                                label = { Text(if (strings.isArabic) "بدون مورد" else "No Supplier") }
+                            )
+                            suppliers.forEach { sup ->
+                                FilterChip(
+                                    selected = selectedSupplierId == sup.id,
+                                    onClick = { selectedSupplierId = sup.id },
+                                    label = { Text(sup.name) }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text(strings.notes) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     PrimaryActionButton(
-                        text = strings.save,
+                        text = if (editingId != null) (if (strings.isArabic) "تحديث الصنف" else "Update Item") else strings.save,
                         icon = Icons.Default.Add,
                         onClick = {
                             if (name.isBlank()) {
-                                vm.postMessage(if (strings.isArabic) "أدخل اسم المنتج" else "Enter product name")
+                                vm.postMessage(if (strings.isArabic) "أدخل اسم الصنف" else "Enter item name")
                             } else {
+                                val chosenSup = suppliers.firstOrNull { it.id == selectedSupplierId }
                                 vm.saveProduct(
                                     ProductEntity(
                                         id = editingId ?: 0L,
                                         sku = sku.trim(),
+                                        barcode = barcode.trim(),
                                         name = name.trim(),
-                                        category = category.trim(),
+                                        category = category.trim().ifBlank { "General" },
+                                        unit = unit.trim().ifBlank { "PCS" },
                                         costPrice = Formatters.parseAmount(costText) ?: 0.0,
                                         sellPrice = Formatters.parseAmount(sellText) ?: 0.0,
                                         stockQuantity = Formatters.parseAmount(stockText) ?: 0.0,
-                                        minStockAlert = Formatters.parseAmount(minStockText) ?: 5.0
+                                        minStockAlert = Formatters.parseAmount(minStockText) ?: 5.0,
+                                        supplierId = chosenSup?.id,
+                                        supplierName = chosenSup?.name.orEmpty(),
+                                        notes = notes.trim()
                                     )
                                 )
-                                editingId = null; name = ""; sku = ""; costText = ""; sellText = ""; stockText = "0"
+                                editingId = null; name = ""; sku = ""; barcode = ""; costText = ""; sellText = ""; stockText = "0"; notes = ""
                             }
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("save_product_button")
                     )
                 }
             }
         }
-        if (products.isEmpty()) {
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = { Text(if (strings.isArabic) "بحث في الأصناف أو الباركود..." else "Search items, SKU, barcode, supplier...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("products_search_input")
+            )
+        }
+        if (suppliers.isNotEmpty()) {
+            item {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = filterSupplierId == null,
+                        onClick = { filterSupplierId = null },
+                        label = { Text(if (strings.isArabic) "كل الموردين" else "All Suppliers") }
+                    )
+                    suppliers.forEach { sup ->
+                        FilterChip(
+                            selected = filterSupplierId == sup.id,
+                            onClick = { filterSupplierId = sup.id },
+                            label = { Text(sup.name) }
+                        )
+                    }
+                }
+            }
+        }
+        if (filteredProducts.isEmpty()) {
             item { EmptyStateCard(strings.noDataYet, "") }
         } else {
-            items(products, key = { it.id }) { p ->
+            items(filteredProducts, key = { it.id }) { p ->
                 LedgerCard(onClick = {
-                    editingId = p.id; name = p.name; sku = p.sku; category = p.category
+                    editingId = p.id; name = p.name; sku = p.sku; barcode = p.barcode
+                    category = p.category; unit = p.unit
                     costText = p.costPrice.toString(); sellText = p.sellPrice.toString()
                     stockText = p.stockQuantity.toString(); minStockText = p.minStockAlert.toString()
+                    selectedSupplierId = p.supplierId; notes = p.notes
                 }) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
                             Text(p.name, fontWeight = FontWeight.Bold)
-                            Text("SKU: ${p.sku.ifBlank { "—" }} • ${p.category}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "SKU: ${p.sku.ifBlank { "—" }} • ${p.category}" +
+                                    if (p.supplierName.isNotBlank()) " • ${p.supplierName}" else "",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(Formatters.formatAmount(p.sellPrice, currency), fontWeight = FontWeight.Bold)
-                            Text("${if (strings.isArabic) "الكمية" else "Stock"}: ${p.stockQuantity}", style = MaterialTheme.typography.labelSmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(Formatters.formatAmount(p.sellPrice, currency), fontWeight = FontWeight.Bold)
+                                Text("${if (strings.isArabic) "الكمية" else "Stock"}: ${p.stockQuantity} ${p.unit}", style = MaterialTheme.typography.labelSmall)
+                            }
+                            IconButton(onClick = { vm.deleteProduct(p) }) {
+                                Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = semantic.danger)
+                            }
                         }
                     }
                 }

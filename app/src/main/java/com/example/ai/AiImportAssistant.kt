@@ -2,6 +2,7 @@ package com.example.ai
 
 import android.graphics.Bitmap
 import android.util.Log
+import androidx.core.graphics.scale
 import com.example.importexport.ImportFieldKeys
 import com.example.models.ParsedImportRow
 import com.example.models.SqliteTableProfile
@@ -394,11 +395,9 @@ class AiImportAssistant {
         val maxSide = maxOf(bmp.width, bmp.height)
         if (maxSide <= maxDim) return bmp
         val scale = maxDim.toFloat() / maxSide.toFloat()
-        return Bitmap.createScaledBitmap(
-            bmp,
+        return bmp.scale(
             (bmp.width * scale).toInt().coerceAtLeast(1),
-            (bmp.height * scale).toInt().coerceAtLeast(1),
-            true
+            (bmp.height * scale).toInt().coerceAtLeast(1)
         )
     }
 

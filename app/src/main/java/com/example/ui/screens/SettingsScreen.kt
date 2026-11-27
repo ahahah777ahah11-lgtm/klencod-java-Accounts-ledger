@@ -3,9 +3,9 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -113,7 +114,7 @@ fun SettingsScreen(
     var budgetLimitText by remember { mutableStateOf("") }
     var budgetThresholdText by remember { mutableStateOf("80") }
 
-    var permRefreshTick by remember { mutableStateOf(0) }
+    var permRefreshTick by remember { mutableIntStateOf(0) }
     val contactsGranted = remember(permRefreshTick) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
     }
@@ -540,7 +541,7 @@ fun SettingsScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (strings.isArabic) "فتح إعدادات صلاحيات النظام" else "Open App System Permissions") }

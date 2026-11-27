@@ -1,11 +1,5 @@
 <resources>
     <string name="app_name">دفتر الحسابات</string>
-    <string name="app_subtitle">إدارة الحسابات والديون والتحصيل</string>
-    <string name="nav_home">الرئيسية</string>
-    <string name="nav_dashboard">لوحة التحكم</string>
-    <string name="nav_customers">العملاء</string>
-    <string name="nav_operations">العمليات</string>
-    <string name="nav_more">المزيد</string>
     <string name="notification_channel_overdue">تنبيهات الديون المتأخرة</string>
     <string name="notification_channel_overdue_desc">إشعارات الأرصدة المستحقة المتأخرة والتذكيرات المجدولة</string>
 </resources>

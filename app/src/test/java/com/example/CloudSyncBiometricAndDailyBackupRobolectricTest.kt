@@ -17,10 +17,18 @@ import com.example.models.ExpenseIncomeEntity
 import com.example.models.InvoiceLineItem
 import com.example.models.ProductEntity
 import com.example.reports.AccountingStatementsEngine
+import android.hardware.biometrics.BiometricManager
+import android.os.Looper
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import com.example.repositories.LedgerRepository
 import com.example.security.BiometricAuthHelper
 import com.example.security.BiometricCapabilityStatus
 import com.example.ui.MainViewModel
+import com.example.ui.screens.AppLockOverlay
+import com.example.ui.theme.SmartLedgerTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -31,18 +39,23 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import android.os.Looper
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowBiometricManager
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class CloudSyncBiometricAndDailyBackupRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     private lateinit var context: Context
     private lateinit var db: AppDatabase
@@ -202,6 +215,58 @@ class CloudSyncBiometricAndDailyBackupRobolectricTest {
         assertTrue(BiometricCapabilityStatus.entries.contains(bioStatus))
         assertTrue(BiometricAuthHelper.statusLabel(bioStatus, isArabic = false).isNotBlank())
         assertTrue(BiometricAuthHelper.statusLabel(bioStatus, isArabic = true).isNotBlank())
+    }
+
+    @Test
+    fun `biometric launch lock engages automatically when biometrics available and unlocks via biometric callback`() = runBlocking {
+        val sysBioManager = context.getSystemService(BiometricManager::class.java)!!
+        val shadowBio = Shadow.extract<ShadowBiometricManager>(sysBioManager)
+        shadowBio.setCanAuthenticate(true)
+
+        val app = context as Application
+        val vm = MainViewModel(app)
+
+        // Biometrics are enabled by default and hardware reports available -> locked immediately on launch
+        assertTrue(vm.isBiometricAvailable())
+        assertTrue(vm.isAppLocked.value)
+
+        // Unlocking via biometric callback clears launch lock
+        vm.unlockWithBiometric()
+        assertFalse(vm.isAppLocked.value)
+
+        // Backgrounding for >= 1.5s re-locks on return to foreground
+        vm.onAppMovedToBackground(10_000L)
+        vm.onAppReturnedToForeground(12_000L)
+        assertTrue(vm.isAppLocked.value)
+
+        // Suppressing background lock (e.g., during receipt camera or Drive consent) skips re-lock
+        vm.unlockWithBiometric()
+        vm.suppressNextBackgroundLock()
+        vm.onAppMovedToBackground(20_000L)
+        vm.onAppReturnedToForeground(25_000L)
+        assertFalse(vm.isAppLocked.value)
+
+        shadowBio.setCanAuthenticate(false)
+    }
+
+    @Test
+    fun `app lock overlay auto-triggers biometric prompt on launch and exposes unlock button`() {
+        var biometricRequests = 0
+        composeRule.setContent {
+            SmartLedgerTheme {
+                AppLockOverlay(
+                    biometricEnabled = true,
+                    pinEnabled = false,
+                    onVerifyPin = { false },
+                    onBiometricRequest = { biometricRequests++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, biometricRequests)
+        composeRule.onNodeWithTag("app_lock_biometric_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_lock_biometric_button").performClick()
+        assertEquals(2, biometricRequests)
     }
 
     @Test

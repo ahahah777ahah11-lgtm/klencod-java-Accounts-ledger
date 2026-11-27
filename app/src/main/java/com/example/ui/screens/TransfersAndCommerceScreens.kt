@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,7 +107,7 @@ fun TransfersScreen(vm: MainViewModel) {
     var beneficiaryName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
-    var dateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var dateMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var linkedCustomerId by remember { mutableStateOf<Long?>(null) }
     var notes by remember { mutableStateOf("") }
 
@@ -311,7 +312,7 @@ fun InvoicesScreen(
     var discountText by remember { mutableStateOf("0") }
     var taxText by remember { mutableStateOf("0") }
     var paidText by remember { mutableStateOf("0") }
-    var invoiceDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var invoiceDateMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var dueDateMillis by remember { mutableStateOf<Long?>(null) }
     var notes by remember { mutableStateOf("") }
     var sendSmsOnSave by remember { mutableStateOf(true) }
@@ -645,6 +646,7 @@ fun InvoicesScreen(
                                 text = if (strings.isArabic) "كاميرا" else "Scan Camera",
                                 icon = Icons.Default.CameraAlt,
                                 onClick = {
+                                    vm.suppressNextBackgroundLock()
                                     val uri = vm.createOcrCameraCaptureUri()
                                     pendingReceiptCameraUri = uri
                                     receiptCameraLauncher.launch(uri)
@@ -655,6 +657,7 @@ fun InvoicesScreen(
                                 text = if (strings.isArabic) "المعرض" else "Pick Photo",
                                 icon = Icons.Default.PhotoLibrary,
                                 onClick = {
+                                    vm.suppressNextBackgroundLock()
                                     receiptGalleryLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )

@@ -137,6 +137,7 @@ fun OcrScannerScreen(
                         text = if (strings.isArabic) "التقاط صورة بالكاميرا (OCR)" else "Capture Paper Invoice (Camera)",
                         icon = Icons.Default.CameraAlt,
                         onClick = {
+                            vm.suppressNextBackgroundLock()
                             val uri = vm.createOcrCameraCaptureUri()
                             pendingCameraUri = uri
                             cameraLauncher.launch(uri)
@@ -147,6 +148,7 @@ fun OcrScannerScreen(
                         text = if (strings.isArabic) "اختيار صورة من المعرض" else "Select Invoice Photo from Gallery",
                         icon = Icons.Default.PhotoLibrary,
                         onClick = {
+                            vm.suppressNextBackgroundLock()
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )

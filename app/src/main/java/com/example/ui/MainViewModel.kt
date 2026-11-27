@@ -18,6 +18,8 @@ import com.example.cloud.DriveBackupFile
 import com.example.cloud.GoogleAuthHelper
 import com.example.cloud.SyncedCustomer
 import com.example.cloud.UserCloudProfile
+import com.example.importexport.ItemsImportPreview
+import com.example.importexport.ItemsImportReport
 import com.example.importexport.SchemaValidationReport
 import com.example.importexport.SqliteInspection
 import com.example.importexport.TabularParseResult
@@ -77,6 +79,7 @@ import com.example.models.SmsLogEntity
 import com.example.models.SmsMethod
 import com.example.models.SmsPerformanceStats
 import com.example.models.SmsTemplateEntity
+import com.example.models.SupplierEntity
 import com.example.models.TechnicalErrorLogEntity
 import com.example.models.TransactionEntity
 import com.example.models.TransferEntity
@@ -86,6 +89,8 @@ import com.example.reports.AccountingStatementsEngine
 import com.example.reports.AccountingStatementsState
 import com.example.reports.MonthlyAnalyticsEngine
 import com.example.reports.ReportingDashboardState
+import com.example.security.BiometricAuthHelper
+import com.example.security.BiometricCapabilityStatus
 import com.example.sms.SmsTemplateEngine
 import com.example.utils.Formatters
 import com.example.workers.OverdueReminderWorker
@@ -139,6 +144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val importEngine = app.importEngine
     val sqliteImporter = app.sqliteImporter
     val tabularCodec = app.tabularCodec
+    val itemsExcelImporter = app.itemsExcelImporter
     val documentExtractor = app.documentExtractor
     val ocrModule = app.ocrModule
     val dataImportService = app.dataImportService
@@ -251,6 +257,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val currencies: StateFlow<List<CurrencyEntity>> = repo.allCurrenciesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val suppliers: StateFlow<List<SupplierEntity>> = repo.allSuppliersFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val products: StateFlow<List<ProductEntity>> = repo.allProductsFlow
@@ -379,8 +388,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val reminderEvaluations: StateFlow<List<ReminderEvaluation>> = _reminderEvaluations.asStateFlow()
 
     // App Lock State (PIN / Biometric)
-    private val _isAppLocked = MutableStateFlow(false)
+    fun isBiometricAvailable(): Boolean =
+        BiometricAuthHelper.checkBiometricStatus(app) == BiometricCapabilityStatus.AVAILABLE
+
+    private val _isAppLocked = MutableStateFlow(isBiometricAvailable())
     val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
+    private var suppressNextBackgroundLock = false
+    private var backgroundedAtRealtimeMs: Long = 0L
 
     // Batch execution state
     private var activeBatchJob: Job? = null
@@ -432,6 +446,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _aiImportState = MutableStateFlow<AiImportUiState>(AiImportUiState.Idle)
     val aiImportState: StateFlow<AiImportUiState> = _aiImportState.asStateFlow()
 
+    private val _itemsExcelParseResult = MutableStateFlow<TabularParseResult?>(null)
+    private val _itemsImportPreview = MutableStateFlow<ItemsImportPreview?>(null)
+    val itemsImportPreview: StateFlow<ItemsImportPreview?> = _itemsImportPreview.asStateFlow()
+
+    private val _lastItemsImportReport = MutableStateFlow<ItemsImportReport?>(null)
+    val lastItemsImportReport: StateFlow<ItemsImportReport?> = _lastItemsImportReport.asStateFlow()
+
     private var lastDocumentPreviewBitmap: Bitmap? = null
 
     private val _backupPreview = MutableStateFlow<BackupPreview?>(null)
@@ -455,9 +476,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             val s = repo.settingsFlow.first()
-            if ((s.pinLockEnabled && s.pinCodeHash.isNotBlank()) || s.biometricLockEnabled) {
-                _isAppLocked.value = true
-            }
+            val hasPin = s.pinLockEnabled && s.pinCodeHash.isNotBlank()
+            val canBio = isBiometricAvailable()
+            _isAppLocked.value = hasPin || (s.biometricLockEnabled && canBio)
             refreshLocalDailyBackups()
         }
         viewModelScope.launch {
@@ -550,6 +571,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isAppLocked.value = false
     }
 
+    fun suppressNextBackgroundLock() {
+        suppressNextBackgroundLock = true
+    }
+
+    fun onAppMovedToBackground(realtimeMs: Long) {
+        if (suppressNextBackgroundLock) return
+        val s = settings.value
+        val hasPin = s.pinLockEnabled && s.pinCodeHash.isNotBlank()
+        val canBio = isBiometricAvailable()
+        if (hasPin || (s.biometricLockEnabled && canBio)) {
+            backgroundedAtRealtimeMs = realtimeMs
+        }
+    }
+
+    fun onAppReturnedToForeground(realtimeMs: Long) {
+        if (suppressNextBackgroundLock) {
+            suppressNextBackgroundLock = false
+            backgroundedAtRealtimeMs = 0L
+            return
+        }
+        if (backgroundedAtRealtimeMs > 0L && (realtimeMs - backgroundedAtRealtimeMs) >= 1_500L) {
+            val s = settings.value
+            val hasPin = s.pinLockEnabled && s.pinCodeHash.isNotBlank()
+            val canBio = isBiometricAvailable()
+            if (hasPin || (s.biometricLockEnabled && canBio)) {
+                _isAppLocked.value = true
+            }
+        }
+        backgroundedAtRealtimeMs = 0L
+    }
+
     fun lockAppNow() {
         val s = settings.value
         if ((s.pinLockEnabled && s.pinCodeHash.isNotBlank()) || s.biometricLockEnabled) {
@@ -577,6 +629,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (pinEnabled && hash.isBlank()) {
             postMessage(if (settings.value.languageCode != "en") "أدخل رمز PIN أولاً أو فعّل البصمة وحدها" else "Enter a PIN code first or enable Biometrics standalone")
             return
+        }
+        if (!pinEnabled && !biometricEnabled) {
+            _isAppLocked.value = false
         }
         updateSettings(
             settings.value.copy(
@@ -1024,10 +1079,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveSupplier(supplier: SupplierEntity) {
+        viewModelScope.launch {
+            repo.saveSupplier(supplier)
+            postMessage(if (settings.value.languageCode != "en") "تم حفظ المورد بنجاح" else "Supplier saved")
+        }
+    }
+
+    fun deleteSupplier(supplier: SupplierEntity) {
+        viewModelScope.launch {
+            repo.deleteSupplier(supplier)
+            postMessage(if (settings.value.languageCode != "en") "تم حذف المورد" else "Supplier deleted")
+        }
+    }
+
     fun saveProduct(product: ProductEntity) {
         viewModelScope.launch {
             repo.saveProduct(product)
-            postMessage(if (settings.value.languageCode != "en") "تم حفظ المنتج" else "Product saved")
+            postMessage(if (settings.value.languageCode != "en") "تم حفظ الصنف بنجاح" else "Item saved")
+        }
+    }
+
+    fun deleteProduct(product: ProductEntity) {
+        viewModelScope.launch {
+            repo.deleteProduct(product)
+            postMessage(if (settings.value.languageCode != "en") "تم حذف الصنف" else "Item deleted")
         }
     }
 
@@ -1582,6 +1658,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun inspectSqliteFile(uri: Uri) {
         viewModelScope.launch {
             _isBusy.value = true
+            _sqliteInspection.value = null
             _importPreview.value = null
             _lastImportReport.value = null
             _aiImportState.value = AiImportUiState.Idle
@@ -1596,6 +1673,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             "تحذير فحص السلامة: ${insp.integrityMessage}"
                         else
                             "SQLite integrity warning: ${insp.integrityMessage}"
+                    )
+                } else if (insp.deletedPreviousFilesCount > 0) {
+                    postMessage(
+                        if (settings.value.languageCode != "en")
+                            "تم حذف ${insp.deletedPreviousFilesCount} ملف مستورد سابق وتجهيز قاعدة البيانات الجديدة"
+                        else
+                            "Deleted ${insp.deletedPreviousFilesCount} previously imported DB file(s)"
                     )
                 }
                 selectSqliteTable(insp.recommendedPrimaryTable)
@@ -2126,6 +2210,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearImportState() {
+        viewModelScope.launch(Dispatchers.IO) {
+            sqliteImporter.clearPreviouslyImportedFiles()
+        }
         _sqliteInspection.value = null
         _tabularParseResult.value = null
         _importPreview.value = null
@@ -2134,6 +2221,131 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _lastImportReport.value = null
         _aiImportState.value = AiImportUiState.Idle
         lastDocumentPreviewBitmap = null
+    }
+
+    // Excel / CSV Items Import
+    fun inspectItemsExcelUri(uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _itemsImportPreview.value = null
+            _lastItemsImportReport.value = null
+            val name = resolveFileName(app, uri)
+            val res = withContext(Dispatchers.IO) { tabularCodec.parseUri(uri, name) }
+            _isBusy.value = false
+            res.onSuccess { parsed ->
+                _itemsExcelParseResult.value = parsed
+                val mapping = itemsExcelImporter.autoMapColumns(parsed.columns)
+                _itemsImportPreview.value = itemsExcelImporter.buildPreview(
+                    fileName = parsed.fileName,
+                    fileType = parsed.fileType,
+                    availableSheets = parsed.availableSections,
+                    selectedSheet = parsed.selectedSection,
+                    columns = parsed.columns,
+                    rawRows = parsed.rows,
+                    columnMapping = mapping,
+                    existingProducts = products.value
+                )
+            }.onFailure { err ->
+                repo.logTechnicalError("inspectItemsExcelUri", err.message ?: "Failed to read Excel items file", err.stackTraceToString())
+                postMessage(err.message ?: "Failed to parse Excel/CSV items file")
+            }
+        }
+    }
+
+    fun selectItemsExcelSheet(sheetName: String) {
+        val prev = _itemsExcelParseResult.value ?: return
+        val rawBytes = prev.rawBytes ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = withContext(Dispatchers.IO) {
+                tabularCodec.parseBytes(rawBytes, prev.fileName, prev.fileName.lowercase(), sheetName)
+            }
+            _isBusy.value = false
+            res.onSuccess { parsed ->
+                _itemsExcelParseResult.value = parsed
+                val mapping = itemsExcelImporter.autoMapColumns(parsed.columns)
+                _itemsImportPreview.value = itemsExcelImporter.buildPreview(
+                    fileName = parsed.fileName,
+                    fileType = parsed.fileType,
+                    availableSheets = parsed.availableSections,
+                    selectedSheet = parsed.selectedSection,
+                    columns = parsed.columns,
+                    rawRows = parsed.rows,
+                    columnMapping = mapping,
+                    existingProducts = products.value
+                )
+            }.onFailure { err ->
+                postMessage(err.message ?: "Failed to load sheet")
+            }
+        }
+    }
+
+    fun updateItemsImportMapping(fieldKey: String, sourceColumn: String?) {
+        val current = _itemsImportPreview.value ?: return
+        val newMap = current.columnMapping.toMutableMap()
+        if (sourceColumn.isNullOrBlank()) newMap.remove(fieldKey) else newMap[fieldKey] = sourceColumn
+        _itemsImportPreview.value = itemsExcelImporter.buildPreview(
+            fileName = current.fileName,
+            fileType = current.fileType,
+            availableSheets = current.availableSheets,
+            selectedSheet = current.selectedSheet,
+            columns = current.columns,
+            rawRows = current.rawRows,
+            columnMapping = newMap,
+            existingProducts = products.value
+        )
+    }
+
+    fun confirmExecuteItemsImport(
+        duplicateAction: DuplicateAction,
+        defaultSupplierId: Long? = null,
+        autoCreateSuppliers: Boolean = true
+    ) {
+        val preview = _itemsImportPreview.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val report = withContext(Dispatchers.IO) {
+                repo.importProductsBatch(
+                    preview = preview,
+                    duplicateAction = duplicateAction,
+                    defaultSupplierId = defaultSupplierId,
+                    autoCreateSuppliers = autoCreateSuppliers
+                )
+            }
+            _lastItemsImportReport.value = report
+            _isBusy.value = false
+            postMessage(
+                if (settings.value.languageCode != "en")
+                    "تم استيراد ${report.importedCount} صنف وتحديث ${report.updatedCount} صنف"
+                else
+                    "Imported ${report.importedCount} items & updated ${report.updatedCount} items"
+            )
+        }
+    }
+
+    fun exportItemsTemplateXlsx(uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                        itemsExcelImporter.writeSampleTemplateXlsx(tabularCodec, out)
+                    } ?: error("Unable to open destination file")
+                }
+            }
+            _isBusy.value = false
+            res.onSuccess {
+                postMessage(if (settings.value.languageCode != "en") "تم حفظ نموذج الأصناف بصيغة Excel" else "Sample Excel items template saved")
+            }.onFailure { err ->
+                postMessage(err.message ?: "Failed to save template")
+            }
+        }
+    }
+
+    fun clearItemsImportState() {
+        _itemsExcelParseResult.value = null
+        _itemsImportPreview.value = null
+        _lastItemsImportReport.value = null
     }
 
     // Backup & Restore

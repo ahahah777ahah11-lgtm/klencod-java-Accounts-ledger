@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -106,7 +107,7 @@ fun SmsSingleScreen(
             defaultTemplate?.body ?: "مرحبًا {اسم_العميل}، نود تذكيرك بأن رصيدك المستحق هو {الرصيد}. يرجى التواصل معنا لتسوية الحساب. شكرًا لك."
         )
     }
-    var scheduleDateMillis by remember { mutableStateOf(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1)) }
+    var scheduleDateMillis by remember { mutableLongStateOf(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1)) }
     var showScheduleDialog by remember { mutableStateOf(false) }
 
     val selectedSummary = activeCustomers.firstOrNull { it.customer.id == selectedCustomerId }
@@ -536,7 +537,7 @@ fun BatchSmsScreen(
     val activeSendingId by vm.activeSendingBatchId.collectAsStateWithLifecycle()
 
     var selectedBatchId by remember(initialBatchId, batches) {
-        mutableStateOf(if (initialBatchId > 0) initialBatchId else batches.firstOrNull()?.id ?: -1L)
+        mutableLongStateOf(if (initialBatchId > 0) initialBatchId else batches.firstOrNull()?.id ?: -1L)
     }
     val currentBatch = batches.firstOrNull { it.id == selectedBatchId }
     val items by vm.observeBatchItems(selectedBatchId).collectAsStateWithLifecycle(initialValue = emptyList())
@@ -732,7 +733,7 @@ fun SmsHubScreen(
                         StatusPill("${if (strings.isArabic) "فشل" else "Failed"}: ${stats.failed}", semantic.danger, semantic.dangerContainer)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PrimaryActionButton(strings.bulkSms, Icons.AutoMirrored.Filled.Send, onClick = { onNavigate(SmsBulkRoute) }, modifier = Modifier.weight(1f))
+                        PrimaryActionButton(strings.bulkSms, icon = Icons.AutoMirrored.Filled.Send, onClick = { onNavigate(SmsBulkRoute) }, modifier = Modifier.weight(1f))
                         SecondaryActionButton(strings.batchSms, onClick = { onNavigate(BatchSmsRoute(-1L)) }, modifier = Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

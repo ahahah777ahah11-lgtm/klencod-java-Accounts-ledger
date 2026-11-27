@@ -3,8 +3,8 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.provider.ContactsContract
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -407,7 +407,7 @@ fun CustomerListScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 IconButton(onClick = {
-                                    val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${c.phone}"))
+                                    val dial = Intent(Intent.ACTION_DIAL, "tel:${c.phone}".toUri())
                                     context.startActivity(dial)
                                 }) {
                                     Icon(Icons.Default.Call, contentDescription = strings.call, tint = MaterialTheme.colorScheme.primary)
@@ -902,8 +902,8 @@ fun CustomerDetailsScreen(
             ) {
                 Spacer(Modifier.height(6.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("${strings.totalDebts}: ${Formatters.formatAmount(cs.totalDebts, currency)}", color = ColorWhiteSoft())
-                    Text("${strings.totalPayments}: ${Formatters.formatAmount(cs.totalPayments, currency)}", color = ColorWhiteSoft())
+                    Text("${strings.totalDebts}: ${Formatters.formatAmount(cs.totalDebts, currency)}", color = colorWhiteSoft())
+                    Text("${strings.totalPayments}: ${Formatters.formatAmount(cs.totalPayments, currency)}", color = colorWhiteSoft())
                 }
             }
         }
@@ -975,7 +975,7 @@ fun CustomerDetailsScreen(
                         text = strings.call,
                         icon = Icons.Default.Call,
                         onClick = {
-                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${c.phone}")))
+                            context.startActivity(Intent(Intent.ACTION_DIAL, "tel:${c.phone}".toUri()))
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -1280,4 +1280,4 @@ fun CustomerDetailsScreen(
 }
 
 @Composable
-private fun ColorWhiteSoft() = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.92f)
+private fun colorWhiteSoft() = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.92f)

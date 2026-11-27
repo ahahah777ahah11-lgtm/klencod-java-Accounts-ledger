@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.GroupWork
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.MoneyOff
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -765,7 +766,9 @@ fun OperationsHubScreen(onNavigate: (Any) -> Unit) {
         ShortcutItem("inv", strings.invoices, icons.invoices, semantic.gradientStart, "op_invoices") { onNavigate(InvoicesRoute()) },
         ShortcutItem("vou", strings.vouchers, icons.vouchers, semantic.success, "op_vouchers") { onNavigate(VouchersRoute()) },
         ShortcutItem("acc", strings.accounts, icons.accounts, MaterialTheme.colorScheme.primary, "op_accounts") { onNavigate(AccountsRoute) },
-        ShortcutItem("prd", strings.products, Icons.Default.ShoppingBag, semantic.gradientMid, "op_products") { onNavigate(ProductsRoute) },
+        ShortcutItem("sup", strings.suppliers, Icons.Default.LocalShipping, MaterialTheme.colorScheme.primary, "op_suppliers") { onNavigate(SuppliersRoute) },
+        ShortcutItem("prd", strings.enterItems, Icons.Default.ShoppingBag, semantic.gradientMid, "op_products") { onNavigate(ProductsRoute()) },
+        ShortcutItem("xls_itm", strings.itemsExcelImport, Icons.Default.TableChart, semantic.success, "op_items_excel") { onNavigate(ItemsExcelImportRoute) },
         ShortcutItem("stk", strings.inventory, Icons.Default.Inventory, semantic.warning, "op_inventory") { onNavigate(InventoryRoute) },
         ShortcutItem("cur", strings.currencies, Icons.Default.CurrencyExchange, MaterialTheme.colorScheme.primary, "op_currencies") { onNavigate(CurrenciesRoute) },
         ShortcutItem("exp", strings.expensesIncome, icons.trending, semantic.danger, "op_expenses") { onNavigate(ExpensesIncomeRoute) },
@@ -794,6 +797,8 @@ fun MoreHubScreen(onNavigate: (Any) -> Unit) {
         ShortcutItem("ocr", strings.ocrScanner, Icons.Default.DocumentScanner, semantic.gradientStart, "more_ocr") { onNavigate(OcrScannerRoute) },
         ShortcutItem("db", strings.dbImport, Icons.Default.Storage, semantic.warning, "more_db_import") { onNavigate(DbImportRoute) },
         ShortcutItem("xl", strings.excelCsvImport, Icons.Default.TableChart, semantic.success, "more_excel_import") { onNavigate(ExcelCsvImportRoute) },
+        ShortcutItem("itm_xl", strings.itemsExcelImport, Icons.Default.ShoppingBag, semantic.gradientMid, "more_items_excel") { onNavigate(ItemsExcelImportRoute) },
+        ShortcutItem("sup", strings.suppliers, Icons.Default.LocalShipping, MaterialTheme.colorScheme.primary, "more_suppliers") { onNavigate(SuppliersRoute) },
         ShortcutItem("exp", strings.dataExport, Icons.Default.FileUpload, MaterialTheme.colorScheme.primary, "more_export") { onNavigate(DataExportRoute) },
         ShortcutItem("bak", strings.backupRestore, icons.backup, semantic.gradientMid, "more_backup") { onNavigate(BackupRestoreRoute) },
         ShortcutItem("cld", strings.cloudSync, Icons.Default.CloudSync, semantic.gradientStart, "more_cloud_sync") { onNavigate(CloudSyncRoute) },

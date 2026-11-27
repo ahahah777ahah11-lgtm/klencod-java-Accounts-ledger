@@ -1,5 +1,6 @@
 package com.example.reports
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
 import com.example.R
@@ -50,6 +51,7 @@ class PdfBoxDocumentService(private val context: Context) {
         val isUnicodeTtf: Boolean
     )
 
+    @SuppressLint("ResourceType")
     private fun loadFonts(document: PDDocument): FontPair {
         val loadedRegular = runCatching {
             context.resources.openRawResource(R.font.cairo).use { stream ->

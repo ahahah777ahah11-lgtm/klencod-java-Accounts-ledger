@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.FileProvider
+import androidx.core.graphics.scale
 import com.example.importexport.DocumentImportExtractor
 import com.example.utils.Formatters
 import com.google.android.gms.tasks.Task
@@ -507,11 +508,9 @@ class PaperInvoiceOcrModule(
         val maxSide = maxOf(decoded.width, decoded.height)
         if (maxSide <= maxDimension) return decoded
         val scale = maxDimension.toFloat() / maxSide.toFloat()
-        return Bitmap.createScaledBitmap(
-            decoded,
+        return decoded.scale(
             (decoded.width * scale).toInt().coerceAtLeast(1),
-            (decoded.height * scale).toInt().coerceAtLeast(1),
-            true
+            (decoded.height * scale).toInt().coerceAtLeast(1)
         ).also {
             if (it != decoded) decoded.recycle()
         }

@@ -20,7 +20,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class InvoicesRoute(val customerId: Long = -1L, val openNewForm: Boolean = false) // 15. Invoices
 @Serializable data class VouchersRoute(val customerId: Long = -1L, val voucherType: String = "RECEIPT", val openNewForm: Boolean = false) // 16. Payment & Disbursement Vouchers
 @Serializable object AccountsRoute                  // 17. Account Management
-@Serializable object ProductsRoute                  // 18. Product Management
+@Serializable data class ProductsRoute(val preselectedSupplierId: Long = -1L) // 18. Product / Item Entry & Management
 @Serializable object InventoryRoute                 // 19. Inventory Management
 @Serializable object CurrenciesRoute                // 20. Currency Management
 @Serializable object ExpensesIncomeRoute            // 21. Expenses and Income
@@ -48,3 +48,5 @@ import kotlinx.serialization.Serializable
 @Serializable object OcrScannerRoute                // 39. Paper Invoice & Record OCR Scanner
 @Serializable object AccountingStatementsRoute      // 40. Financial Statements (P&L, Balance Sheet, Trial Balance, Aging, Cash Flow, Journal)
 @Serializable object CloudSyncRoute                 // 41. Cloud Sync (Firestore, Google Drive & Daily Auto-Backups)
+@Serializable object SuppliersRoute                 // 42. Supplier Management & Item Assignment
+@Serializable object ItemsExcelImportRoute          // 43. Excel Items / Products Import

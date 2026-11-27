@@ -14,6 +14,7 @@ import com.example.models.InventoryMovementEntity
 import com.example.models.InvoiceEntity
 import com.example.models.ProductEntity
 import com.example.models.RecurringInvoiceEntity
+import com.example.models.SupplierEntity
 import com.example.models.TransferEntity
 import com.example.models.VoucherEntity
 import kotlinx.coroutines.flow.Flow
@@ -74,15 +75,49 @@ interface OperationsDao {
     @Query("UPDATE currencies SET isBase = CASE WHEN code = :baseCode THEN 1 ELSE 0 END")
     suspend fun setBaseCurrency(baseCode: String)
 
+    // Suppliers
+    @Query("SELECT * FROM suppliers ORDER BY name COLLATE NOCASE ASC")
+    fun observeAllSuppliers(): Flow<List<SupplierEntity>>
+
+    @Query("SELECT * FROM suppliers ORDER BY id ASC")
+    suspend fun getAllSuppliersOnce(): List<SupplierEntity>
+
+    @Query("SELECT * FROM suppliers WHERE id = :id LIMIT 1")
+    suspend fun getSupplierById(id: Long): SupplierEntity?
+
+    @Query("SELECT * FROM suppliers WHERE LOWER(TRIM(name)) = LOWER(TRIM(:name)) LIMIT 1")
+    suspend fun findSupplierByName(name: String): SupplierEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSupplier(supplier: SupplierEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllSuppliersReplace(items: List<SupplierEntity>)
+
+    @Update
+    suspend fun updateSupplier(supplier: SupplierEntity)
+
+    @Delete
+    suspend fun deleteSupplier(supplier: SupplierEntity)
+
     // Products & Inventory
     @Query("SELECT * FROM products ORDER BY name COLLATE NOCASE ASC")
     fun observeAllProducts(): Flow<List<ProductEntity>>
+
+    @Query("SELECT * FROM products WHERE supplierId = :supplierId ORDER BY name COLLATE NOCASE ASC")
+    fun observeProductsBySupplier(supplierId: Long): Flow<List<ProductEntity>>
 
     @Query("SELECT * FROM products ORDER BY id ASC")
     suspend fun getAllProductsOnce(): List<ProductEntity>
 
     @Query("SELECT * FROM products WHERE id = :id")
     suspend fun getProductById(id: Long): ProductEntity?
+
+    @Query("SELECT * FROM products WHERE LOWER(TRIM(name)) = LOWER(TRIM(:name)) LIMIT 1")
+    suspend fun findProductByName(name: String): ProductEntity?
+
+    @Query("SELECT * FROM products WHERE sku != '' AND LOWER(TRIM(sku)) = LOWER(TRIM(:sku)) LIMIT 1")
+    suspend fun findProductBySku(sku: String): ProductEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProduct(product: ProductEntity): Long
@@ -92,6 +127,12 @@ interface OperationsDao {
 
     @Update
     suspend fun updateProduct(product: ProductEntity)
+
+    @Delete
+    suspend fun deleteProduct(product: ProductEntity)
+
+    @Query("UPDATE products SET supplierName = :supplierName WHERE supplierId = :supplierId")
+    suspend fun updateProductsSupplierName(supplierId: Long, supplierName: String)
 
     @Query("SELECT * FROM inventory_movements ORDER BY dateMillis DESC, id DESC")
     fun observeInventoryMovements(): Flow<List<InventoryMovementEntity>>
@@ -209,6 +250,7 @@ interface OperationsDao {
     @Query("DELETE FROM currencies") suspend fun deleteAllCurrencies()
     @Query("DELETE FROM inventory_movements") suspend fun deleteAllInventoryMovements()
     @Query("DELETE FROM products") suspend fun deleteAllProducts()
+    @Query("DELETE FROM suppliers") suspend fun deleteAllSuppliers()
     @Query("DELETE FROM invoices") suspend fun deleteAllInvoices()
     @Query("DELETE FROM vouchers") suspend fun deleteAllVouchers()
     @Query("DELETE FROM expenses_income") suspend fun deleteAllExpensesIncome()

@@ -26,9 +26,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,9 +70,9 @@ fun AppearanceCustomizerScreen(vm: MainViewModel) {
     var menuHex by remember(current) { mutableStateOf(current.menuColorHex) }
     var debtHex by remember(current) { mutableStateOf(current.debtColorHex) }
     var paymentHex by remember(current) { mutableStateOf(current.paymentColorHex) }
-    var fontScale by remember(current) { mutableStateOf(current.fontScale) }
+    var fontScale by remember(current) { mutableFloatStateOf(current.fontScale) }
     var cardStyle by remember(current) { mutableStateOf(current.cardStyle) }
-    var cornerRadius by remember(current) { mutableStateOf(current.cornerRadiusDp.toFloat()) }
+    var cornerRadius by remember(current) { mutableFloatStateOf(current.cornerRadiusDp.toFloat()) }
     var listDensity by remember(current) { mutableStateOf(current.listDensity) }
     var iconStyle by remember(current) { mutableStateOf(current.iconStyle) }
 
@@ -234,7 +236,7 @@ fun AppearanceCustomizerScreen(vm: MainViewModel) {
             LedgerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(if (strings.isArabic) "الخطوط والبطاقات والكثافة" else "Typography, Cards & Density", fontWeight = FontWeight.Bold)
-                    Text("${if (strings.isArabic) "حجم الخط" else "Font Scale"}: ${String.format("%.2f", fontScale)}x")
+                    Text("${if (strings.isArabic) "حجم الخط" else "Font Scale"}: ${String.format(Locale.US, "%.2f", fontScale)}x")
                     Slider(value = fontScale, onValueChange = { fontScale = it }, valueRange = 0.85f..1.30f)
 
                     Text("${if (strings.isArabic) "انحناء الحواف" else "Corner Radius"}: ${cornerRadius.toInt()} dp")

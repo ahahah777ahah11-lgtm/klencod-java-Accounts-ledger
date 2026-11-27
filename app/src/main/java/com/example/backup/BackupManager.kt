@@ -65,7 +65,8 @@ class BackupManager(
             vouchers = opsDao.getAllVouchersOnce(),
             expensesIncome = opsDao.getAllExpensesIncomeOnce(),
             categoryBudgets = opsDao.getAllCategoryBudgetsOnce(),
-            recurringInvoices = opsDao.getAllRecurringInvoicesOnce()
+            recurringInvoices = opsDao.getAllRecurringInvoicesOnce(),
+            suppliers = opsDao.getAllSuppliersOnce()
         )
         val checksum = computeChecksum(rawPayload)
         val signedPayload = rawPayload.copy(checksum = checksum)
@@ -194,6 +195,7 @@ class BackupManager(
                 accountingDao.deleteAllAuditLogs()
                 opsDao.deleteAllInventoryMovements()
                 opsDao.deleteAllProducts()
+                opsDao.deleteAllSuppliers()
                 opsDao.deleteAllInvoices()
                 opsDao.deleteAllVouchers()
                 opsDao.deleteAllExpensesIncome()
@@ -233,6 +235,7 @@ class BackupManager(
                     systemDao.insertAllNotificationPreferencesReplace(payload.notificationPreferences)
                 }
                 accountingDao.insertAllAuditLogsReplace(payload.auditLogs)
+                opsDao.insertAllSuppliersReplace(payload.suppliers)
                 opsDao.insertAllProductsReplace(payload.products)
                 opsDao.insertAllInventoryMovementsReplace(payload.inventoryMovements)
                 opsDao.insertAllInvoicesReplace(payload.invoices)

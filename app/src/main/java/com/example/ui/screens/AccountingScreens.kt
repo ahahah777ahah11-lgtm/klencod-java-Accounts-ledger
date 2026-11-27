@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,7 +88,7 @@ fun RecordDebtScreen(
 
     var selectedCustomerId by remember(preselectedCustomerId) { mutableStateOf(preselectedCustomerId?.takeIf { it > 0 }) }
     var amountText by remember { mutableStateOf("") }
-    var dateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var dateMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var dueDateMillis by remember { mutableStateOf<Long?>(null) }
     var description by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
@@ -171,7 +172,7 @@ fun RecordPaymentScreen(
 
     var selectedCustomerId by remember(preselectedCustomerId) { mutableStateOf(preselectedCustomerId?.takeIf { it > 0 }) }
     var amountText by remember { mutableStateOf("") }
-    var dateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var dateMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var refNum by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }

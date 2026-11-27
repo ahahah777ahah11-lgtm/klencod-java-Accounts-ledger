@@ -3,9 +3,10 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.net.toUri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,21 +46,27 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.cloud.findActivity
 import com.example.models.NotificationPreferenceEntity
 import com.example.models.NotificationType
+import com.example.security.BiometricAuthHelper
+import com.example.security.BiometricCapabilityStatus
 import com.example.ui.MainViewModel
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LedgerCard
@@ -75,7 +84,7 @@ fun PermissionsScreen(vm: MainViewModel) {
     val semantic = LocalLedgerColors.current
     val context = LocalContext.current
 
-    var refreshTick by remember { mutableStateOf(0) }
+    var refreshTick by remember { mutableIntStateOf(0) }
     val contactsGranted = remember(refreshTick) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
     }
@@ -185,7 +194,7 @@ fun PermissionsScreen(vm: MainViewModel) {
         item {
             OutlinedButton(
                 onClick = {
-                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (strings.isArabic) "فتح إعدادات صلاحيات النظام" else "Open System App Settings") }
@@ -265,8 +274,8 @@ fun NotificationsCenterScreen(
         if (tab == "INBOX") {
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SecondaryActionButton(if (strings.isArabic) "تحديد الكل كمقروء" else "Mark All Read", Icons.Default.DoneAll, onClick = { vm.markAllNotificationsRead() }, modifier = Modifier.weight(1f))
-                    SecondaryActionButton(if (strings.isArabic) "حذف القديم" else "Delete Old", Icons.Default.DeleteSweep, onClick = { vm.deleteOldNotifications(7) }, modifier = Modifier.weight(1f))
+                    SecondaryActionButton(if (strings.isArabic) "تحديد الكل كمقروء" else "Mark All Read", icon = Icons.Default.DoneAll, onClick = { vm.markAllNotificationsRead() }, modifier = Modifier.weight(1f))
+                    SecondaryActionButton(if (strings.isArabic) "حذف القديم" else "Delete Old", icon = Icons.Default.DeleteSweep, onClick = { vm.deleteOldNotifications(7) }, modifier = Modifier.weight(1f))
                 }
             }
             if (notifications.isEmpty()) {
@@ -482,8 +491,14 @@ fun AppLockOverlay(
 ) {
     val strings = LocalAppStrings.current
     val semantic = LocalLedgerColors.current
+    val context = LocalContext.current
+    val biometricStatus = remember(context) { BiometricAuthHelper.checkBiometricStatus(context) }
     var pinInput by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = true) {
+        context.findActivity()?.moveTaskToBack(true)
+    }
 
     androidx.compose.runtime.LaunchedEffect(biometricEnabled) {
         if (biometricEnabled) {
@@ -495,6 +510,14 @@ fun AppLockOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -503,23 +526,37 @@ fun AppLockOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(
+                    imageVector = if (biometricEnabled) Icons.Default.Fingerprint else Icons.Default.Lock,
+                    contentDescription = if (strings.isArabic) "قفل الأمان" else "Security Lock",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(48.dp)
+                )
                 Text(
                     text = if (strings.isArabic) "دفتر الحسابات الذكي مقفل" else "Smart Ledger Locked",
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
                 )
                 Text(
                     text = if (strings.isArabic) {
                         if (biometricEnabled && !pinEnabled) "استخدم البصمة أو التعرف على الوجه للوصول إلى السجلات المالية"
                         else "أدخل رمز PIN أو استخدم البصمة للمتابعة"
                     } else {
-                        if (biometricEnabled && !pinEnabled) "Verify with fingerprint or facial recognition to access financial records"
+                        if (biometricEnabled && !pinEnabled) "Verify with fingerprint or face unlock to access financial records"
                         else "Enter your PIN or authenticate with biometrics to continue"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
+                if (biometricEnabled) {
+                    StatusPill(
+                        text = BiometricAuthHelper.statusLabel(biometricStatus, strings.isArabic),
+                        textColor = if (biometricStatus == BiometricCapabilityStatus.AVAILABLE) semantic.success else semantic.warning,
+                        backgroundColor = if (biometricStatus == BiometricCapabilityStatus.AVAILABLE) semantic.successContainer else semantic.warningContainer
+                    )
+                }
                 if (pinEnabled || !biometricEnabled) {
                     OutlinedTextField(
                         value = pinInput,
@@ -551,8 +588,8 @@ fun AppLockOverlay(
                             modifier = Modifier.fillMaxWidth().testTag("app_lock_biometric_button")
                         ) {
                             Icon(Icons.Default.Fingerprint, contentDescription = null)
-                            Spacer(Modifier.height(4.dp))
-                            Text(if (strings.isArabic) "فتح بالبصمة / التعرف على الوجه" else "Unlock with Biometrics")
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (strings.isArabic) "فتح بالبصمة / التعرف على الوجه" else "Unlock with Fingerprint / Face")
                         }
                     } else {
                         OutlinedButton(
@@ -560,8 +597,8 @@ fun AppLockOverlay(
                             modifier = Modifier.fillMaxWidth().testTag("app_lock_biometric_button")
                         ) {
                             Icon(Icons.Default.Fingerprint, contentDescription = null)
-                            Spacer(Modifier.height(4.dp))
-                            Text(if (strings.isArabic) "فتح بالبصمة / التعرف على الوجه" else "Unlock with Biometrics")
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (strings.isArabic) "فتح بالبصمة / التعرف على الوجه" else "Unlock with Fingerprint / Face")
                         }
                     }
                 }

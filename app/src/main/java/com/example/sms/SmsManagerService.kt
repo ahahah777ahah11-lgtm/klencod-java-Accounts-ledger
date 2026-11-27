@@ -9,11 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
 import android.telephony.SmsManager
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import com.example.dao.MessagingDao
 import com.example.models.SmsLogEntity
 import com.example.models.SmsLogStatus
@@ -98,7 +98,7 @@ class SmsManagerService(
 
         return try {
             val intent = Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("smsto:$cleanPhone")
+                data = "smsto:$cleanPhone".toUri()
                 putExtra("sms_body", message)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }

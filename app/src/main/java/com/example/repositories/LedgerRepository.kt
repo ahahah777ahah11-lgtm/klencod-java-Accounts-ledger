@@ -40,7 +40,11 @@ import com.example.models.SmsBatchItemEntity
 import com.example.models.SmsLogEntity
 import com.example.models.SmsLogStatus
 import com.example.models.SmsPerformanceStats
+import com.example.importexport.ItemsImportPreview
+import com.example.importexport.ItemsImportReport
+import com.example.models.DuplicateAction
 import com.example.models.SmsTemplateEntity
+import com.example.models.SupplierEntity
 import com.example.models.TechnicalErrorLogEntity
 import com.example.models.TransactionEntity
 import com.example.models.TransactionType
@@ -73,6 +77,7 @@ class LedgerRepository(private val db: AppDatabase) {
     val allPaymentsFlow: Flow<List<PaymentEntity>> = accountingDao.observeAllPayments()
     val allTransfersFlow: Flow<List<TransferEntity>> = opsDao.observeAllTransfers()
     val allCurrenciesFlow: Flow<List<CurrencyEntity>> = opsDao.observeAllCurrencies()
+    val allSuppliersFlow: Flow<List<SupplierEntity>> = opsDao.observeAllSuppliers()
     val allProductsFlow: Flow<List<ProductEntity>> = opsDao.observeAllProducts()
     val inventoryMovementsFlow: Flow<List<InventoryMovementEntity>> = opsDao.observeInventoryMovements()
     val allInvoicesFlow: Flow<List<InvoiceEntity>> = opsDao.observeAllInvoices()
@@ -896,10 +901,238 @@ class LedgerRepository(private val db: AppDatabase) {
         }
     }
 
+    suspend fun saveSupplier(supplier: SupplierEntity): Long {
+        return db.withTransaction {
+            val now = System.currentTimeMillis()
+            val normalized = supplier.copy(
+                name = supplier.name.trim(),
+                phone = supplier.phone.trim(),
+                companyName = supplier.companyName.trim(),
+                email = supplier.email.trim(),
+                address = supplier.address.trim(),
+                taxNumber = supplier.taxNumber.trim(),
+                notes = supplier.notes.trim(),
+                updatedAtMillis = now
+            )
+            if (normalized.id == 0L) {
+                opsDao.insertSupplier(normalized.copy(createdAtMillis = now))
+            } else {
+                opsDao.updateSupplier(normalized)
+                opsDao.updateProductsSupplierName(normalized.id, normalized.name)
+                normalized.id
+            }
+        }
+    }
+
+    suspend fun deleteSupplier(supplier: SupplierEntity) {
+        db.withTransaction {
+            opsDao.deleteSupplier(supplier)
+        }
+    }
+
     suspend fun saveProduct(product: ProductEntity): Long {
         return db.withTransaction {
-            opsDao.insertProduct(product.copy(updatedAtMillis = System.currentTimeMillis()))
+            val resolvedSupplierName = if (product.supplierId != null && product.supplierName.isBlank()) {
+                opsDao.getSupplierById(product.supplierId)?.name.orEmpty()
+            } else {
+                product.supplierName.trim()
+            }
+            val cleaned = product.copy(
+                name = product.name.trim(),
+                sku = product.sku.trim(),
+                barcode = product.barcode.trim(),
+                category = product.category.trim().ifBlank { "General" },
+                unit = product.unit.trim().ifBlank { "PCS" },
+                supplierName = resolvedSupplierName,
+                notes = product.notes.trim(),
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            if (cleaned.id == 0L) {
+                val newId = opsDao.insertProduct(cleaned)
+                if (cleaned.stockQuantity > 0.0) {
+                    opsDao.insertInventoryMovement(
+                        InventoryMovementEntity(
+                            productId = newId,
+                            type = "IN",
+                            quantity = cleaned.stockQuantity,
+                            unitCost = cleaned.costPrice,
+                            reason = "Initial stock"
+                        )
+                    )
+                }
+                newId
+            } else {
+                opsDao.updateProduct(cleaned)
+                cleaned.id
+            }
         }
+    }
+
+    suspend fun deleteProduct(product: ProductEntity) {
+        db.withTransaction {
+            opsDao.deleteProduct(product)
+        }
+    }
+
+    suspend fun importProductsBatch(
+        preview: ItemsImportPreview,
+        duplicateAction: DuplicateAction,
+        defaultSupplierId: Long? = null,
+        autoCreateSuppliers: Boolean = true
+    ): ItemsImportReport {
+        var imported = 0
+        var updated = 0
+        var skippedDup = 0
+        var invalid = 0
+        var createdSuppliers = 0
+        val errors = mutableListOf<String>()
+
+        db.withTransaction {
+            val defaultSupplier = defaultSupplierId?.let { opsDao.getSupplierById(it) }
+            val supplierCache = opsDao.getAllSuppliersOnce()
+                .associateBy { it.name.trim().lowercase() }
+                .toMutableMap()
+
+            suspend fun resolveSupplier(rowSupplierName: String): Pair<Long?, String> {
+                val clean = rowSupplierName.trim()
+                if (clean.isBlank()) {
+                    return if (defaultSupplier != null) defaultSupplier.id to defaultSupplier.name else null to ""
+                }
+                val existing = supplierCache[clean.lowercase()] ?: opsDao.findSupplierByName(clean)
+                if (existing != null) {
+                    supplierCache[clean.lowercase()] = existing
+                    return existing.id to existing.name
+                }
+                if (!autoCreateSuppliers) {
+                    return null to clean
+                }
+                val now = System.currentTimeMillis()
+                val newId = opsDao.insertSupplier(
+                    SupplierEntity(
+                        name = clean,
+                        createdAtMillis = now,
+                        updatedAtMillis = now
+                    )
+                )
+                val created = SupplierEntity(id = newId, name = clean, createdAtMillis = now, updatedAtMillis = now)
+                supplierCache[clean.lowercase()] = created
+                createdSuppliers++
+                return newId to clean
+            }
+
+            val existingSkuMap = opsDao.getAllProductsOnce()
+                .filter { it.sku.isNotBlank() }
+                .associateBy { it.sku.trim().lowercase() }
+                .toMutableMap()
+            val existingNameMap = opsDao.getAllProductsOnce()
+                .associateBy { it.name.trim().lowercase() }
+                .toMutableMap()
+
+            for (row in preview.parsedRows) {
+                if (!row.isValid) {
+                    invalid++
+                    errors.add("Row #${row.rowIndex}: ${row.validationError}")
+                    continue
+                }
+                val matched = row.sku.takeIf { it.isNotBlank() }?.lowercase()?.let { existingSkuMap[it] }
+                    ?: existingNameMap[row.name.trim().lowercase()]
+
+                if (matched != null && duplicateAction == DuplicateAction.SKIP) {
+                    skippedDup++
+                    continue
+                }
+
+                val (supId, supName) = resolveSupplier(row.supplierName)
+                val now = System.currentTimeMillis()
+
+                if (matched != null && duplicateAction == DuplicateAction.UPDATE_EXISTING) {
+                    val updatedEntity = matched.copy(
+                        sku = row.sku.ifBlank { matched.sku },
+                        barcode = row.barcode.ifBlank { matched.barcode },
+                        category = row.category.ifBlank { matched.category },
+                        unit = row.unit.ifBlank { matched.unit },
+                        costPrice = if (row.costPrice > 0.0) row.costPrice else matched.costPrice,
+                        sellPrice = if (row.sellPrice > 0.0) row.sellPrice else matched.sellPrice,
+                        stockQuantity = row.stockQuantity,
+                        minStockAlert = row.minStockAlert,
+                        supplierId = supId ?: matched.supplierId,
+                        supplierName = supName.ifBlank { matched.supplierName },
+                        notes = row.notes.ifBlank { matched.notes },
+                        updatedAtMillis = now
+                    )
+                    opsDao.updateProduct(updatedEntity)
+                    existingNameMap[updatedEntity.name.trim().lowercase()] = updatedEntity
+                    if (updatedEntity.sku.isNotBlank()) existingSkuMap[updatedEntity.sku.trim().lowercase()] = updatedEntity
+                    updated++
+                } else {
+                    val newEntity = ProductEntity(
+                        sku = row.sku,
+                        barcode = row.barcode,
+                        name = row.name,
+                        category = row.category,
+                        unit = row.unit,
+                        costPrice = row.costPrice,
+                        sellPrice = row.sellPrice,
+                        stockQuantity = row.stockQuantity,
+                        minStockAlert = row.minStockAlert,
+                        supplierId = supId,
+                        supplierName = supName,
+                        notes = row.notes,
+                        updatedAtMillis = now
+                    )
+                    val newId = opsDao.insertProduct(newEntity)
+                    val saved = newEntity.copy(id = newId)
+                    existingNameMap[saved.name.trim().lowercase()] = saved
+                    if (saved.sku.isNotBlank()) existingSkuMap[saved.sku.trim().lowercase()] = saved
+                    if (saved.stockQuantity > 0.0) {
+                        opsDao.insertInventoryMovement(
+                            InventoryMovementEntity(
+                                productId = newId,
+                                type = "IN",
+                                quantity = saved.stockQuantity,
+                                unitCost = saved.costPrice,
+                                reason = "Excel Import (${preview.fileName})"
+                            )
+                        )
+                    }
+                    imported++
+                }
+            }
+
+            systemDao.insertImportHistory(
+                ImportHistoryEntity(
+                    fileName = preview.fileName,
+                    fileType = "ITEMS_${preview.fileType}",
+                    totalRows = preview.parsedRows.size,
+                    importedCustomers = imported + updated,
+                    importedTransactions = 0,
+                    skippedDuplicates = skippedDup,
+                    errorCount = invalid,
+                    errorDetails = errors.take(10).joinToString("\n"),
+                    status = if (errors.isEmpty()) "SUCCESS" else "PARTIAL_SUCCESS"
+                )
+            )
+            accountingDao.insertAuditLog(
+                AuditLogEntity(
+                    actionType = "ITEMS_EXCEL_IMPORT",
+                    entityType = "PRODUCT",
+                    summary = "Imported $imported items, updated $updated items, created $createdSuppliers suppliers from ${preview.fileName}"
+                )
+            )
+        }
+
+        return ItemsImportReport(
+            fileName = preview.fileName,
+            fileType = preview.fileType,
+            totalRows = preview.parsedRows.size,
+            importedCount = imported,
+            updatedCount = updated,
+            skippedDuplicates = skippedDup,
+            invalidRows = invalid,
+            createdSuppliers = createdSuppliers,
+            success = imported > 0 || updated > 0 || invalid == 0,
+            errors = errors
+        )
     }
 
     suspend fun adjustInventory(

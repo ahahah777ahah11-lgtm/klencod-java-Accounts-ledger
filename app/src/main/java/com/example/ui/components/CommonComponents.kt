@@ -259,9 +259,9 @@ fun StatusPill(
 @Composable
 fun PrimaryActionButton(
     text: String,
-    icon: ImageVector? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
     enabled: Boolean = true,
     containerColor: Color = LocalLedgerColors.current.buttonColor
 ) {
@@ -285,9 +285,9 @@ fun PrimaryActionButton(
 @Composable
 fun SecondaryActionButton(
     text: String,
-    icon: ImageVector? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
     enabled: Boolean = true
 ) {
     val appearance = LocalLedgerAppearance.current

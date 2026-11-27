@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
@@ -76,6 +77,8 @@ import com.example.utils.LocalAppStrings
 
 class MainActivity : FragmentActivity() {
     private val pendingDeepLinkState = mutableStateOf<Pair<String, Long>?>(null)
+    private var mainVm: MainViewModel? = null
+    private var isBiometricPromptActive: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +87,7 @@ class MainActivity : FragmentActivity() {
         extractDeepLink(intent)
         setContent {
             val vm: MainViewModel = viewModel()
+            mainVm = vm
             SmartLedgerAppRoot(
                 vm = vm,
                 pendingDeepLink = pendingDeepLinkState.value,
@@ -95,6 +99,20 @@ class MainActivity : FragmentActivity() {
                     verifySensitiveAction(vm, isArabic, subtitle, forcePrompt, onVerified)
                 }
             )
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!isBiometricPromptActive) {
+            mainVm?.onAppReturnedToForeground(SystemClock.elapsedRealtime())
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !isBiometricPromptActive) {
+            mainVm?.onAppMovedToBackground(SystemClock.elapsedRealtime())
         }
     }
 
@@ -113,6 +131,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun triggerBiometricUnlock(vm: MainViewModel, isArabic: Boolean) {
+        if (isBiometricPromptActive) return
         val status = BiometricAuthHelper.checkBiometricStatus(this)
         if (status != BiometricCapabilityStatus.AVAILABLE) {
             vm.postMessage(BiometricAuthHelper.statusLabel(status, isArabic))
@@ -120,14 +139,19 @@ class MainActivity : FragmentActivity() {
         }
         val settings = vm.settings.value
         val hasPin = settings.pinLockEnabled && settings.pinCodeHash.isNotBlank()
+        isBiometricPromptActive = true
         BiometricAuthHelper.showBiometricPrompt(
             activity = this,
             title = if (isArabic) "فتح دفتر الحسابات الذكي" else "Unlock Smart Ledger",
-            subtitle = if (isArabic) "تحقق بالبصمة أو الوجه للوصول للسجلات المالية" else "Authenticate with fingerprint or face to access financial records",
+            subtitle = if (isArabic) "تحقق بالبصمة أو التعرف على الوجه للوصول للسجلات المالية" else "Authenticate with fingerprint or face unlock to access financial records",
             negativeButtonText = if (hasPin) (if (isArabic) "استخدام رمز PIN" else "Use PIN") else null,
             allowDeviceCredentialFallback = !hasPin,
-            onSuccess = { vm.unlockWithBiometric() },
+            onSuccess = {
+                isBiometricPromptActive = false
+                vm.unlockWithBiometric()
+            },
             onError = { _, err ->
+                isBiometricPromptActive = false
                 if (err.isNotBlank()) vm.postMessage(err)
             }
         )
@@ -155,14 +179,19 @@ class MainActivity : FragmentActivity() {
             onVerified()
             return
         }
+        isBiometricPromptActive = true
         BiometricAuthHelper.showBiometricPrompt(
             activity = this,
             title = if (isArabic) "التحقق الأمني للعملية" else "Security Verification",
             subtitle = subtitle,
             negativeButtonText = if (isArabic) "إلغاء" else "Cancel",
             allowDeviceCredentialFallback = true,
-            onSuccess = onVerified,
+            onSuccess = {
+                isBiometricPromptActive = false
+                onVerified()
+            },
             onError = { _, err ->
+                isBiometricPromptActive = false
                 if (err.isNotBlank()) vm.postMessage(err)
             }
         )
@@ -285,7 +314,9 @@ fun SmartLedgerAppRoot(
                 destination.hasRoute<InvoicesRoute>() -> appStrings.invoices
                 destination.hasRoute<VouchersRoute>() -> appStrings.vouchers
                 destination.hasRoute<AccountsRoute>() -> appStrings.accounts
-                destination.hasRoute<ProductsRoute>() -> appStrings.products
+                destination.hasRoute<SuppliersRoute>() -> appStrings.suppliers
+                destination.hasRoute<ProductsRoute>() -> appStrings.enterItems
+                destination.hasRoute<ItemsExcelImportRoute>() -> appStrings.itemsExcelImport
                 destination.hasRoute<InventoryRoute>() -> appStrings.inventory
                 destination.hasRoute<CurrenciesRoute>() -> appStrings.currencies
                 destination.hasRoute<ExpensesIncomeRoute>() -> appStrings.expensesIncome
@@ -525,7 +556,16 @@ fun SmartLedgerAppRoot(
                                     )
                                 }
                                 composable<AccountsRoute> { AccountsScreen(vm = vm) }
-                                composable<ProductsRoute> { ProductsScreen(vm = vm) }
+                                composable<SuppliersRoute> { SuppliersScreen(vm = vm, onNavigate = ::navigateTo) }
+                                composable<ProductsRoute> { backEntry ->
+                                    val args = backEntry.toRoute<ProductsRoute>()
+                                    ProductsScreen(
+                                        vm = vm,
+                                        preselectedSupplierId = args.preselectedSupplierId,
+                                        onNavigate = ::navigateTo
+                                    )
+                                }
+                                composable<ItemsExcelImportRoute> { ItemsExcelImportScreen(vm = vm, onNavigate = ::navigateTo) }
                                 composable<InventoryRoute> { InventoryScreen(vm = vm) }
                                 composable<CurrenciesRoute> { CurrenciesScreen(vm = vm) }
                                 composable<ExpensesIncomeRoute> { ExpensesIncomeScreen(vm = vm) }

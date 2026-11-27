@@ -18,7 +18,8 @@ data class SqliteInspection(
     val integrityOk: Boolean = true,
     val integrityMessage: String = "ok",
     val schemaVersion: Int = 0,
-    val tableProfiles: List<SqliteTableProfile> = emptyList()
+    val tableProfiles: List<SqliteTableProfile> = emptyList(),
+    val deletedPreviousFilesCount: Int = 0
 ) {
     val customerTables: List<SqliteTableProfile> get() = tableProfiles.filter { it.role == SqliteTableRole.CUSTOMERS }
     val debtTables: List<SqliteTableProfile> get() = tableProfiles.filter { it.role == SqliteTableRole.DEBTS }
@@ -34,14 +35,44 @@ data class SqliteInspection(
 
 class SqliteImporter(private val context: Context) {
 
+    fun sqliteImportsCacheDir(): File = File(context.cacheDir, "sqlite_imports").apply { mkdirs() }
+
+    fun listCachedImportedFiles(): List<File> {
+        val cacheFiles = File(context.cacheDir, "sqlite_imports").listFiles()?.filter { it.isFile }.orEmpty()
+        val legacyFiles = File(context.filesDir, "sqlite_imports").listFiles()?.filter { it.isFile }.orEmpty()
+        return cacheFiles + legacyFiles
+    }
+
     /**
-     * Copies the source URI into a temporary file so the original .db/.sqlite/.sqlite3 database
-     * is never modified, opens it strictly READ-ONLY, runs PRAGMA integrity_check, lists tables,
-     * inspects columns & foreign keys, reads sample records, and identifies table roles.
+     * Deletes any previously imported/cached SQLite files before copying a newly selected database file.
+     */
+    fun clearPreviouslyImportedFiles(excludeFile: File? = null): Int {
+        var deletedCount = 0
+        val dirs = listOf(
+            File(context.cacheDir, "sqlite_imports"),
+            File(context.filesDir, "sqlite_imports")
+        )
+        for (dir in dirs) {
+            if (!dir.exists()) continue
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && (excludeFile == null || file.absolutePath != excludeFile.absolutePath)) {
+                    if (file.delete()) deletedCount++
+                }
+            }
+        }
+        return deletedCount
+    }
+
+    /**
+     * Clears any previously imported cached DB files, copies the source URI into a fresh temporary file
+     * so the original .db/.sqlite/.sqlite3 database is never modified, opens it strictly READ-ONLY,
+     * runs PRAGMA integrity_check, lists tables, inspects columns & foreign keys, reads sample records,
+     * and identifies table roles.
      */
     fun inspectDatabaseUri(uri: Uri, fileName: String): Result<SqliteInspection> {
         return try {
-            val tempDir = File(context.cacheDir, "sqlite_imports").apply { mkdirs() }
+            val deletedCount = clearPreviouslyImportedFiles()
+            val tempDir = sqliteImportsCacheDir()
             val tempFile = File(tempDir, "import_${System.currentTimeMillis()}.db")
 
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -50,7 +81,12 @@ class SqliteImporter(private val context: Context) {
                 }
             } ?: return Result.failure(IllegalStateException("Unable to open selected database file"))
 
-            inspectDatabaseFile(tempFile, fileName, deleteOnFailure = true)
+            inspectDatabaseFile(
+                dbFile = tempFile,
+                fileName = fileName,
+                deleteOnFailure = true,
+                deletedPreviousFilesCount = deletedCount
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -59,7 +95,8 @@ class SqliteImporter(private val context: Context) {
     fun inspectDatabaseFile(
         dbFile: File,
         fileName: String = dbFile.name,
-        deleteOnFailure: Boolean = false
+        deleteOnFailure: Boolean = false,
+        deletedPreviousFilesCount: Int = 0
     ): Result<SqliteInspection> {
         return try {
             if (dbFile.length() < 100) {
@@ -171,7 +208,8 @@ class SqliteImporter(private val context: Context) {
                         integrityOk = integrityOk,
                         integrityMessage = integrityMsg,
                         schemaVersion = schemaVersion,
-                        tableProfiles = profiles
+                        tableProfiles = profiles,
+                        deletedPreviousFilesCount = deletedPreviousFilesCount
                     )
                 )
             }
