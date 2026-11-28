@@ -111,8 +111,16 @@ class PdfBoxDocumentService(private val context: Context) {
             var cs = PDPageContentStream(document, page)
             var y = pageH - margin
 
+            fun setFillRgb(stream: PDPageContentStream, r: Int, g: Int, b: Int) {
+                stream.setNonStrokingColor(r / 255f, g / 255f, b / 255f)
+            }
+
+            fun setStrokeRgb(stream: PDPageContentStream, r: Int, g: Int, b: Int) {
+                stream.setStrokingColor(r / 255f, g / 255f, b / 255f)
+            }
+
             fun drawPageFooter(stream: PDPageContentStream, pageIdx: Int) {
-                stream.setNonStrokingColor(0, 213, 217) // Turquoise #00D5D9
+                setFillRgb(stream, 0, 213, 217) // Turquoise #00D5D9
                 stream.addRect(margin, 26f, contentW, 2.5f)
                 stream.fill()
                 drawSafeText(
@@ -138,10 +146,10 @@ class PdfBoxDocumentService(private val context: Context) {
 
             // 1. Header Banner (#103B59 Dark Blue + #00D5D9 Turquoise stripe)
             val bannerH = 62f
-            cs.setNonStrokingColor(16, 59, 89)
+            setFillRgb(cs, 16, 59, 89)
             cs.addRect(margin, y - bannerH, contentW, bannerH)
             cs.fill()
-            cs.setNonStrokingColor(0, 213, 217)
+            setFillRgb(cs, 0, 213, 217)
             cs.addRect(margin, y - bannerH, contentW, 4f)
             cs.fill()
 
@@ -176,15 +184,15 @@ class PdfBoxDocumentService(private val context: Context) {
                     if (y - boxH < margin + 36f) startNewPage()
                     pairRow.forEachIndexed { idx, (label, value) ->
                         val bx = margin + idx * (boxW + gap)
-                        cs.setNonStrokingColor(242, 245, 250) // #F2F5FA
+                        setFillRgb(cs, 242, 245, 250) // #F2F5FA
                         cs.addRect(bx, y - boxH, boxW, boxH)
                         cs.fill()
-                        cs.setStrokingColor(229, 231, 235) // #E5E7EB
+                        setStrokeRgb(cs, 229, 231, 235) // #E5E7EB
                         cs.setLineWidth(0.8f)
                         cs.addRect(bx, y - boxH, boxW, boxH)
                         cs.stroke()
                         // Left/right accent bar
-                        cs.setNonStrokingColor(8, 127, 168) // #087FA8
+                        setFillRgb(cs, 8, 127, 168) // #087FA8
                         cs.addRect(bx, y - boxH, 3f, boxH)
                         cs.fill()
 
@@ -217,10 +225,10 @@ class PdfBoxDocumentService(private val context: Context) {
             // 3. Table Header helper
             val headerH = 24f
             fun drawTableHeader() {
-                cs.setNonStrokingColor(228, 244, 250) // #E4F4FA
+                setFillRgb(cs, 228, 244, 250) // #E4F4FA
                 cs.addRect(margin, y - headerH, contentW, headerH)
                 cs.fill()
-                cs.setStrokingColor(8, 127, 168)
+                setStrokeRgb(cs, 8, 127, 168)
                 cs.setLineWidth(0.8f)
                 cs.addRect(margin, y - headerH, contentW, headerH)
                 cs.stroke()
@@ -251,11 +259,11 @@ class PdfBoxDocumentService(private val context: Context) {
                     drawTableHeader()
                 }
                 if (rIdx % 2 == 1) {
-                    cs.setNonStrokingColor(248, 250, 252)
+                    setFillRgb(cs, 248, 250, 252)
                     cs.addRect(margin, y - rowH, contentW, rowH)
                     cs.fill()
                 }
-                cs.setStrokingColor(229, 231, 235)
+                setStrokeRgb(cs, 229, 231, 235)
                 cs.setLineWidth(0.5f)
                 cs.addRect(margin, y - rowH, contentW, rowH)
                 cs.stroke()
@@ -355,7 +363,7 @@ class PdfBoxDocumentService(private val context: Context) {
             var y = pageH - margin
 
             fun drawInvoiceFooter(stream: PDPageContentStream, pageIdx: Int) {
-                stream.setNonStrokingColor(0, 213, 217)
+                stream.setNonStrokingColor(0f, 213f / 255f, 217f / 255f)
                 stream.addRect(margin, 26f, contentW, 2.5f)
                 stream.fill()
                 drawSafeText(
@@ -372,10 +380,10 @@ class PdfBoxDocumentService(private val context: Context) {
 
             // Header Banner
             val bannerH = 74f
-            cs.setNonStrokingColor(16, 59, 89)
+            cs.setNonStrokingColor(16f / 255f, 59f / 255f, 89f / 255f)
             cs.addRect(margin, y - bannerH, contentW, bannerH)
             cs.fill()
-            cs.setNonStrokingColor(0, 213, 217)
+            cs.setNonStrokingColor(0f, 213f / 255f, 217f / 255f)
             cs.addRect(margin, y - bannerH, contentW, 4f)
             cs.fill()
 
@@ -403,7 +411,7 @@ class PdfBoxDocumentService(private val context: Context) {
                 "PARTIAL" -> Triple(229, 138, 22)
                 else -> Triple(201, 54, 54)
             }
-            cs.setNonStrokingColor(sr, sg, sb)
+            cs.setNonStrokingColor(sr / 255f, sg / 255f, sb / 255f)
             cs.addRect(pageW - margin - 104f, y - 42f, 90f, 22f)
             cs.fill()
             drawSafeText(cs, fonts.bold, 10f, 255, 255, 255, invoice.status, pageW - margin - 96f, y - 34f, 76f)
@@ -411,10 +419,10 @@ class PdfBoxDocumentService(private val context: Context) {
 
             // Bill-To + Dates Info Box
             val infoH = 58f
-            cs.setNonStrokingColor(242, 245, 250)
+            cs.setNonStrokingColor(242f / 255f, 245f / 255f, 250f / 255f)
             cs.addRect(margin, y - infoH, contentW, infoH)
             cs.fill()
-            cs.setStrokingColor(229, 231, 235)
+            cs.setStrokingColor(229f / 255f, 231f / 255f, 235f / 255f)
             cs.addRect(margin, y - infoH, contentW, infoH)
             cs.stroke()
 
@@ -433,7 +441,7 @@ class PdfBoxDocumentService(private val context: Context) {
             val colRatios = floatArrayOf(0.08f, 0.44f, 0.14f, 0.17f, 0.17f)
             val headers = listOf("#", "Item / Description", "Qty", "Unit Price", "Line Total")
             fun drawItemsHeader() {
-                cs.setNonStrokingColor(8, 127, 168)
+                cs.setNonStrokingColor(8f / 255f, 127f / 255f, 168f / 255f)
                 cs.addRect(margin, y - 24f, contentW, 24f)
                 cs.fill()
                 var cx = margin
@@ -464,11 +472,11 @@ class PdfBoxDocumentService(private val context: Context) {
                     drawItemsHeader()
                 }
                 if (idx % 2 == 1) {
-                    cs.setNonStrokingColor(248, 250, 252)
+                    cs.setNonStrokingColor(248f / 255f, 250f / 255f, 252f / 255f)
                     cs.addRect(margin, y - rowH, contentW, rowH)
                     cs.fill()
                 }
-                cs.setStrokingColor(229, 231, 235)
+                cs.setStrokingColor(229f / 255f, 231f / 255f, 235f / 255f)
                 cs.addRect(margin, y - rowH, contentW, rowH)
                 cs.stroke()
 
@@ -502,10 +510,10 @@ class PdfBoxDocumentService(private val context: Context) {
                 Triple("Balance Due", Formatters.formatAmount(remainingDue, currencySymbol), true)
             )
             val totalsH = totalLines.size * 20f + 12f
-            cs.setNonStrokingColor(242, 245, 250)
+            cs.setNonStrokingColor(242f / 255f, 245f / 255f, 250f / 255f)
             cs.addRect(totalsX, y - totalsH, totalsW, totalsH)
             cs.fill()
-            cs.setStrokingColor(8, 127, 168)
+            cs.setStrokingColor(8f / 255f, 127f / 255f, 168f / 255f)
             cs.addRect(totalsX, y - totalsH, totalsW, totalsH)
             cs.stroke()
 
@@ -563,7 +571,7 @@ class PdfBoxDocumentService(private val context: Context) {
         val clipped = fitTextToWidth(sanitized, font, size, maxWidth.coerceAtLeast(16f))
         stream.beginText()
         stream.setFont(font, size)
-        stream.setNonStrokingColor(r, g, b)
+        stream.setNonStrokingColor(r / 255f, g / 255f, b / 255f)
         stream.newLineAtOffset(x, y)
         runCatching { stream.showText(clipped) }
             .onFailure { Log.w(TAG, "Skipped unencodable PDF text fragment: ${it.message}") }

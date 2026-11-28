@@ -140,6 +140,51 @@ interface AccountingDao {
     @Query("SELECT COUNT(*) FROM payments WHERE referenceNumber = :ref AND referenceNumber != ''")
     suspend fun countPaymentByReference(ref: String): Int
 
+    @Query("SELECT DISTINCT customerId FROM transactions WHERE importSourceKey = :sourceKey")
+    suspend fun getCustomerIdsWithTransactionsByImportSource(sourceKey: String): List<Long>
+
+    @Query("SELECT DISTINCT customerId FROM debts WHERE importSourceKey = :sourceKey")
+    suspend fun getCustomerIdsWithDebtsByImportSource(sourceKey: String): List<Long>
+
+    @Query("SELECT DISTINCT customerId FROM payments WHERE importSourceKey = :sourceKey")
+    suspend fun getCustomerIdsWithPaymentsByImportSource(sourceKey: String): List<Long>
+
+    @Query("SELECT DISTINCT customerId FROM opening_balances WHERE importSourceKey = :sourceKey")
+    suspend fun getCustomerIdsWithOpeningBalancesByImportSource(sourceKey: String): List<Long>
+
+    @Query("SELECT DISTINCT customerId FROM adjustments WHERE importSourceKey = :sourceKey")
+    suspend fun getCustomerIdsWithAdjustmentsByImportSource(sourceKey: String): List<Long>
+
+    @Query("DELETE FROM transactions WHERE importSourceKey = :sourceKey")
+    suspend fun deleteTransactionsByImportSource(sourceKey: String): Int
+
+    @Query("DELETE FROM debts WHERE importSourceKey = :sourceKey")
+    suspend fun deleteDebtsByImportSource(sourceKey: String): Int
+
+    @Query("DELETE FROM payments WHERE importSourceKey = :sourceKey")
+    suspend fun deletePaymentsByImportSource(sourceKey: String): Int
+
+    @Query("DELETE FROM opening_balances WHERE importSourceKey = :sourceKey")
+    suspend fun deleteOpeningBalancesByImportSource(sourceKey: String): Int
+
+    @Query("DELETE FROM adjustments WHERE importSourceKey = :sourceKey")
+    suspend fun deleteAdjustmentsByImportSource(sourceKey: String): Int
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE customerId = :customerId")
+    suspend fun countTransactionsForCustomer(customerId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM debts WHERE customerId = :customerId")
+    suspend fun countDebtsForCustomer(customerId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM payments WHERE customerId = :customerId")
+    suspend fun countPaymentsForCustomer(customerId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM opening_balances WHERE customerId = :customerId")
+    suspend fun countOpeningBalancesForCustomer(customerId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM adjustments WHERE customerId = :customerId")
+    suspend fun countAdjustmentsForCustomer(customerId: Long): Int
+
     @Query("DELETE FROM transactions")
     suspend fun deleteAllTransactions()
 

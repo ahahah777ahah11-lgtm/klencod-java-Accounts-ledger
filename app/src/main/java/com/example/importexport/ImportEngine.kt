@@ -94,6 +94,50 @@ class ImportEngine(
         return mapping
     }
 
+    companion object {
+        fun buildSourceKey(fileType: String, fileName: String): String {
+            val cleanName = fileName.trim().lowercase()
+            if (cleanName.isBlank()) return ""
+            val cleanType = fileType.trim().uppercase().ifBlank { "FILE" }
+            return "$cleanType:$cleanName"
+        }
+    }
+
+    private data class EffectiveImportComparisonState(
+        val customers: List<CustomerEntity>,
+        val transactions: List<TransactionEntity>,
+        val reimportLinkedCustomerIds: Set<Long>
+    )
+
+    private suspend fun loadEffectiveComparisonState(
+        fileType: String,
+        fileName: String
+    ): EffectiveImportComparisonState {
+        val sourceKey = buildSourceKey(fileType, fileName)
+        val allCustomers = db.customerDao().getAllCustomersOnce()
+        val allTransactions = db.accountingDao().getAllTransactionsOnce()
+        if (sourceKey.isBlank()) {
+            return EffectiveImportComparisonState(allCustomers, allTransactions, emptySet())
+        }
+        val nonSourceTransactions = allTransactions.filter { it.importSourceKey != sourceKey }
+        val survivingCustomerIds = nonSourceTransactions.mapTo(mutableSetOf()) { it.customerId }
+        db.operationsDao().getAllInvoicesOnce().mapNotNullTo(survivingCustomerIds) { it.customerId }
+        db.operationsDao().getAllVouchersOnce().mapNotNullTo(survivingCustomerIds) { it.customerId }
+
+        val effectiveCustomers = allCustomers.filter { c ->
+            c.importSourceKey != sourceKey || c.id in survivingCustomerIds
+        }
+        val reimportLinkedIds = buildSet {
+            allCustomers.filterTo(mutableListOf()) { it.importSourceKey == sourceKey }.forEach { add(it.id) }
+            allTransactions.filter { it.importSourceKey == sourceKey }.forEach { add(it.customerId) }
+        }
+        return EffectiveImportComparisonState(
+            customers = effectiveCustomers,
+            transactions = nonSourceTransactions,
+            reimportLinkedCustomerIds = reimportLinkedIds
+        )
+    }
+
     suspend fun buildPreview(
         fileName: String,
         fileType: String,
@@ -104,8 +148,9 @@ class ImportEngine(
         columnMapping: Map<String, String>,
         rawExtractedText: String = ""
     ): ImportPreviewResult {
-        val existingCustomers = db.customerDao().getAllCustomersOnce()
-        val existingTransactions = db.accountingDao().getAllTransactionsOnce()
+        val comp = loadEffectiveComparisonState(fileType, fileName)
+        val existingCustomers = comp.customers
+        val existingTransactions = comp.transactions
 
         val parsed = rawRows.mapIndexed { idx, row ->
             fun col(fieldKey: String): String {
@@ -177,7 +222,8 @@ class ImportEngine(
                 notes = notes,
                 errors = errors,
                 existingCustomers = existingCustomers,
-                existingTransactions = existingTransactions
+                existingTransactions = existingTransactions,
+                reimportLinkedCustomerIds = comp.reimportLinkedCustomerIds
             )
         }
 
@@ -203,8 +249,9 @@ class ImportEngine(
      * and common formatting glitches without overwriting valid parsed fields.
      */
     suspend fun applyLocalErrorCleanup(preview: ImportPreviewResult): ImportPreviewResult {
-        val existingCustomers = db.customerDao().getAllCustomersOnce()
-        val existingTransactions = db.accountingDao().getAllTransactionsOnce()
+        val comp = loadEffectiveComparisonState(preview.fileType, preview.fileName)
+        val existingCustomers = comp.customers
+        val existingTransactions = comp.transactions
         val phonePattern = Regex("""(\+?\d[\d\-\s]{6,15}\d)""")
 
         val cleaned = preview.parsedRows.mapIndexed { idx, row ->
@@ -279,6 +326,7 @@ class ImportEngine(
                     errors = errors,
                     existingCustomers = existingCustomers,
                     existingTransactions = existingTransactions,
+                    reimportLinkedCustomerIds = comp.reimportLinkedCustomerIds,
                     aiFixed = fixed,
                     aiFixNote = notesApplied.joinToString("; ")
                 )
@@ -299,8 +347,9 @@ class ImportEngine(
         corrections: List<AiRowCorrection>
     ): ImportPreviewResult {
         if (corrections.isEmpty()) return preview
-        val existingCustomers = db.customerDao().getAllCustomersOnce()
-        val existingTransactions = db.accountingDao().getAllTransactionsOnce()
+        val comp = loadEffectiveComparisonState(preview.fileType, preview.fileName)
+        val existingCustomers = comp.customers
+        val existingTransactions = comp.transactions
         val byIndex = corrections.associateBy { it.rowIndex }
 
         val updated = preview.parsedRows.map { row ->
@@ -338,6 +387,7 @@ class ImportEngine(
                 errors = errors,
                 existingCustomers = existingCustomers,
                 existingTransactions = existingTransactions,
+                reimportLinkedCustomerIds = comp.reimportLinkedCustomerIds,
                 aiFixed = true,
                 aiFixNote = corr.fixNote.ifBlank { "AI repaired record" }
             )
@@ -370,6 +420,7 @@ class ImportEngine(
         errors: List<String>,
         existingCustomers: List<CustomerEntity>,
         existingTransactions: List<TransactionEntity>,
+        reimportLinkedCustomerIds: Set<Long> = emptySet(),
         aiFixed: Boolean = false,
         aiFixNote: String = ""
     ): ParsedImportRow {
@@ -390,17 +441,20 @@ class ImportEngine(
                     kotlin.math.abs(it.dateMillis - dateMillis) < 86_400_000L
             }
 
+        val isReimportLinked = dupCustomer != null && dupCustomer.id in reimportLinkedCustomerIds
         val isTxOnlyForExisting = dupCustomer != null && amount > 0.0 && !dupRef && !dupTx
 
         val dupReason = when {
             dupRef -> "Duplicate reference #$referenceNumber"
             dupTx -> "Similar amount & date transaction (${dupCustomer?.fullName})"
+            isReimportLinked -> "Re-import matching preserved customer (${dupCustomer?.fullName})"
             isTxOnlyForExisting -> "Append transaction to existing customer (${dupCustomer?.fullName})"
             dupCustomer != null -> "Existing customer (${dupCustomer.fullName})"
             else -> ""
         }
 
         val defaultAction = when {
+            isReimportLinked -> DuplicateAction.UPDATE_EXISTING
             isTxOnlyForExisting -> DuplicateAction.UPDATE_EXISTING
             dupReason.isNotBlank() -> DuplicateAction.SKIP
             else -> DuplicateAction.IMPORT_NEW
@@ -447,7 +501,61 @@ class ImportEngine(
         try {
             db.withTransaction {
                 val customerDao = db.customerDao()
+                val accountingDao = db.accountingDao()
+                val opsDao = db.operationsDao()
+                val sourceKey = buildSourceKey(preview.fileType, preview.fileName)
+                val previouslyLinkedCustomerIds = mutableSetOf<Long>()
+                var replacedPriorEntries = 0
+
+                if (sourceKey.isNotBlank() && preview.parsedRows.any { it.isValid }) {
+                    customerDao.getCustomersByImportSource(sourceKey).forEach {
+                        previouslyLinkedCustomerIds.add(it.id)
+                    }
+                    accountingDao.getCustomerIdsWithTransactionsByImportSource(sourceKey).forEach {
+                        previouslyLinkedCustomerIds.add(it)
+                    }
+                    accountingDao.getCustomerIdsWithDebtsByImportSource(sourceKey).forEach {
+                        previouslyLinkedCustomerIds.add(it)
+                    }
+                    accountingDao.getCustomerIdsWithPaymentsByImportSource(sourceKey).forEach {
+                        previouslyLinkedCustomerIds.add(it)
+                    }
+                    accountingDao.getCustomerIdsWithOpeningBalancesByImportSource(sourceKey).forEach {
+                        previouslyLinkedCustomerIds.add(it)
+                    }
+                    accountingDao.getCustomerIdsWithAdjustmentsByImportSource(sourceKey).forEach {
+                        previouslyLinkedCustomerIds.add(it)
+                    }
+
+                    replacedPriorEntries += accountingDao.deleteTransactionsByImportSource(sourceKey)
+                    accountingDao.deleteDebtsByImportSource(sourceKey)
+                    accountingDao.deletePaymentsByImportSource(sourceKey)
+                    accountingDao.deleteOpeningBalancesByImportSource(sourceKey)
+                    accountingDao.deleteAdjustmentsByImportSource(sourceKey)
+
+                    for (cust in customerDao.getCustomersByImportSource(sourceKey)) {
+                        val remainingRefs =
+                            accountingDao.countTransactionsForCustomer(cust.id) +
+                                accountingDao.countDebtsForCustomer(cust.id) +
+                                accountingDao.countPaymentsForCustomer(cust.id) +
+                                accountingDao.countOpeningBalancesForCustomer(cust.id) +
+                                accountingDao.countAdjustmentsForCustomer(cust.id) +
+                                opsDao.countInvoicesForCustomer(cust.id) +
+                                opsDao.countVouchersForCustomer(cust.id)
+                        if (remainingRefs == 0) {
+                            customerDao.deleteCustomerById(cust.id)
+                        }
+                    }
+
+                    for (affectedId in previouslyLinkedCustomerIds) {
+                        if (customerDao.getCustomerById(affectedId) != null) {
+                            repository.recalculateCustomerRunningBalancesInternal(affectedId)
+                        }
+                    }
+                }
+
                 val sessionCustomers = mutableMapOf<String, Long>()
+                val touchedExistingCustomerIds = mutableSetOf<Long>()
 
                 for (row in preview.parsedRows) {
                     if (!row.isValid) {
@@ -455,40 +563,39 @@ class ImportEngine(
                         continue
                     }
 
+                    val existingTarget = row.duplicateOfCustomerId?.let { customerDao.getCustomerById(it) }
                     val action = when {
+                        existingTarget == null -> DuplicateAction.IMPORT_NEW
+                        row.duplicateOfCustomerId in previouslyLinkedCustomerIds ->
+                            if (defaultDuplicateAction == DuplicateAction.IMPORT_NEW) DuplicateAction.IMPORT_NEW else DuplicateAction.UPDATE_EXISTING
                         row.isTransactionOnlyForExisting ->
-                            if (defaultDuplicateAction == DuplicateAction.SKIP) DuplicateAction.SKIP else DuplicateAction.UPDATE_EXISTING
+                            if (defaultDuplicateAction == DuplicateAction.IMPORT_NEW) DuplicateAction.IMPORT_NEW else DuplicateAction.UPDATE_EXISTING
                         row.duplicateReason.isNotBlank() ->
                             defaultDuplicateAction ?: row.chosenAction
                         else -> DuplicateAction.IMPORT_NEW
                     }
 
-                    if (row.duplicateOfCustomerId != null && action == DuplicateAction.SKIP) {
+                    if (existingTarget != null && action == DuplicateAction.SKIP) {
                         skippedDuplicates++
                         continue
                     }
 
                     val key = "${row.customerName.trim().lowercase()}|${row.phone}"
                     val customerId: Long = when {
-                        row.duplicateOfCustomerId != null && action == DuplicateAction.UPDATE_EXISTING -> {
-                            val existing = customerDao.getCustomerById(row.duplicateOfCustomerId)
-                            if (existing != null) {
-                                if (!row.isTransactionOnlyForExisting) {
-                                    customerDao.updateCustomer(
-                                        existing.copy(
-                                            phone = row.phone.ifBlank { existing.phone },
-                                            notes = row.notes.ifBlank { existing.notes },
-                                            dueDateMillis = row.dueDateMillis ?: existing.dueDateMillis,
-                                            updatedAtMillis = System.currentTimeMillis()
-                                        )
+                        existingTarget != null && action == DuplicateAction.UPDATE_EXISTING -> {
+                            if (!row.isTransactionOnlyForExisting) {
+                                customerDao.updateCustomer(
+                                    existingTarget.copy(
+                                        phone = row.phone.ifBlank { existingTarget.phone },
+                                        notes = row.notes.ifBlank { existingTarget.notes },
+                                        dueDateMillis = row.dueDateMillis ?: existingTarget.dueDateMillis,
+                                        updatedAtMillis = System.currentTimeMillis()
                                     )
-                                    updatedCustomers++
-                                }
-                                existing.id
-                            } else {
-                                skippedDuplicates++
-                                continue
+                                )
+                                updatedCustomers++
                             }
+                            touchedExistingCustomerIds.add(existingTarget.id)
+                            existingTarget.id
                         }
                         sessionCustomers.containsKey(key) -> sessionCustomers.getValue(key)
                         else -> {
@@ -501,7 +608,8 @@ class ImportEngine(
                                     notes = row.notes,
                                     dueDateMillis = row.dueDateMillis,
                                     createdAtMillis = now,
-                                    updatedAtMillis = now
+                                    updatedAtMillis = now,
+                                    importSourceKey = sourceKey
                                 )
                             )
                             val inserted = customerDao.getCustomerById(newId)
@@ -538,7 +646,8 @@ class ImportEngine(
                                 currencyCode = defaultCurrencyCode,
                                 accountId = null,
                                 transferId = null,
-                                txType = TransactionType.PAYMENT
+                                txType = TransactionType.PAYMENT,
+                                importSourceKey = sourceKey
                             )
                         } else {
                             repository.insertDebtInternal(
@@ -551,7 +660,8 @@ class ImportEngine(
                                 currencyCode = defaultCurrencyCode,
                                 accountId = null,
                                 referenceNumber = row.referenceNumber,
-                                invoiceId = null
+                                invoiceId = null,
+                                importSourceKey = sourceKey
                             )
                         }
                         importedTransactions++
@@ -574,7 +684,8 @@ class ImportEngine(
                                     currencyCode = defaultCurrencyCode,
                                     accountId = null,
                                     referenceNumber = row.referenceNumber,
-                                    invoiceId = null
+                                    invoiceId = null,
+                                    importSourceKey = sourceKey
                                 )
                                 importedTransactions++
                             }
@@ -589,7 +700,8 @@ class ImportEngine(
                                     currencyCode = defaultCurrencyCode,
                                     accountId = null,
                                     transferId = null,
-                                    txType = TransactionType.PAYMENT
+                                    txType = TransactionType.PAYMENT,
+                                    importSourceKey = sourceKey
                                 )
                                 importedTransactions++
                             }
@@ -600,7 +712,8 @@ class ImportEngine(
                                 currencyCode = defaultCurrencyCode,
                                 dateMillis = txDate,
                                 sourceDescription = row.description.ifBlank { "Imported Opening Balance (${preview.fileName})" },
-                                notes = row.notes
+                                notes = row.notes,
+                                importSourceKey = sourceKey
                             )
                             importedTransactions++
                         } else if (netOpening < 0.0) {
@@ -611,18 +724,26 @@ class ImportEngine(
                                 currencyCode = defaultCurrencyCode,
                                 dateMillis = txDate,
                                 reason = "Imported Credit Opening Balance (${preview.fileName})",
-                                notes = row.notes
+                                notes = row.notes,
+                                importSourceKey = sourceKey
                             )
                             importedTransactions++
                         }
                     }
                 }
 
-                db.accountingDao().insertAuditLog(
+                for (cid in touchedExistingCustomerIds) {
+                    repository.recalculateCustomerRunningBalancesInternal(cid)
+                }
+
+                accountingDao.insertAuditLog(
                     AuditLogEntity(
-                        actionType = "DATA_IMPORTED",
+                        actionType = if (replacedPriorEntries > 0) "DATA_REIMPORTED" else "DATA_IMPORTED",
                         entityType = preview.fileType,
-                        summary = "Imported ${preview.fileName}: +$importedCustomers customers, +$importedTransactions transactions"
+                        summary = buildString {
+                            append("Imported ${preview.fileName}: +$importedCustomers customers, +$importedTransactions transactions")
+                            if (replacedPriorEntries > 0) append(" (replaced $replacedPriorEntries prior entries)")
+                        }
                     )
                 )
 

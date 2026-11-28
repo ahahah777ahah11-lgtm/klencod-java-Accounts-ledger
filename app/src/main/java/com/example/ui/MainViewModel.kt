@@ -89,6 +89,8 @@ import com.example.reports.AccountingStatementsEngine
 import com.example.reports.AccountingStatementsState
 import com.example.reports.MonthlyAnalyticsEngine
 import com.example.reports.ReportingDashboardState
+import com.example.reports.SummaryDashboardAnalytics
+import com.example.reports.SummaryDashboardState
 import com.example.security.BiometricAuthHelper
 import com.example.security.BiometricCapabilityStatus
 import com.example.sms.SmsTemplateEngine
@@ -316,6 +318,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setReportingMonthsWindow(months: Int) {
         _reportingMonthsWindow.value = months.coerceIn(1, 24)
+    }
+
+    private val _summaryDaysWindow = MutableStateFlow(14)
+    val summaryDaysWindow: StateFlow<Int> = _summaryDaysWindow.asStateFlow()
+
+    val summaryDashboardState: StateFlow<SummaryDashboardState> = combine(
+        dashboardMetrics,
+        allTransactions,
+        customerSummaries,
+        _summaryDaysWindow,
+        settings
+    ) { metrics, txs, custs, daysWindow, s ->
+        SummaryDashboardAnalytics.compute(
+            metrics = metrics,
+            transactions = txs,
+            customers = custs,
+            recentDaysWindow = daysWindow,
+            isArabic = s.languageCode != "en"
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SummaryDashboardState())
+
+    fun setSummaryDaysWindow(days: Int) {
+        _summaryDaysWindow.value = days.coerceIn(7, 30)
     }
 
     val accountingStatementsState: StateFlow<AccountingStatementsState> = combine(

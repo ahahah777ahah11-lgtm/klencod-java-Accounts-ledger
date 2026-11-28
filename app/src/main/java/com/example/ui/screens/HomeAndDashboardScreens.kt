@@ -72,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.models.TransactionType
 import com.example.models.TransferStatus
 import com.example.reports.ReportingChartMode
+import com.example.reports.SummaryChartStyle
 import com.example.ui.MainViewModel
 import com.example.ui.components.CategoryBreakdownCard
 import com.example.ui.components.EmptyStateCard
@@ -79,7 +80,10 @@ import com.example.ui.components.GradientHeroBanner
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.MonthlyTrendsChartCard
+import com.example.ui.components.OutstandingDebtsSummaryCard
+import com.example.ui.components.RecentTransactionTrendsCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.SummaryDashboardHeader
 import com.example.ui.navigation.*
 import com.example.ui.theme.LocalAppIcons
 import com.example.ui.theme.LocalLedgerAppearance
@@ -431,6 +435,7 @@ fun DashboardScreen(
     val semantic = LocalLedgerColors.current
     val icons = LocalAppIcons.current
     val metrics by vm.dashboardMetrics.collectAsStateWithLifecycle()
+    val summaryState by vm.summaryDashboardState.collectAsStateWithLifecycle()
     val reportingState by vm.reportingDashboardState.collectAsStateWithLifecycle()
     val monthsWindow by vm.reportingMonthsWindow.collectAsStateWithLifecycle()
     val syncPrefs by vm.syncPreferences.collectAsStateWithLifecycle()
@@ -441,6 +446,7 @@ fun DashboardScreen(
     val currency = vm.currentCurrencySymbol()
     val customerMap = customers.associateBy { it.customer.id }
 
+    var summaryChartStyle by remember { mutableStateOf(SummaryChartStyle.BAR) }
     var chartMode by remember { mutableStateOf(ReportingChartMode.AREA_TREND) }
 
     val dashboardActions = listOf(
@@ -539,6 +545,34 @@ fun DashboardScreen(
                     )
                 }
             }
+        }
+
+        // Vico Summary Dashboard: Total Outstanding Debts & Recent Transaction Trends (Bar / Line)
+        item {
+            SummaryDashboardHeader(
+                chartStyle = summaryChartStyle,
+                onChartStyleChange = { summaryChartStyle = it },
+                isArabic = strings.isArabic
+            )
+        }
+        item {
+            OutstandingDebtsSummaryCard(
+                state = summaryState,
+                chartStyle = summaryChartStyle,
+                currencySymbol = currency,
+                isArabic = strings.isArabic,
+                onOpenCustomerBalances = { onNavigate(CustomerBalancesRoute) },
+                onOpenCustomerDetails = { customerId -> onNavigate(CustomerDetailsRoute(customerId)) }
+            )
+        }
+        item {
+            RecentTransactionTrendsCard(
+                state = summaryState,
+                chartStyle = summaryChartStyle,
+                onDaysWindowChange = { vm.setSummaryDaysWindow(it) },
+                currencySymbol = currency,
+                isArabic = strings.isArabic
+            )
         }
 
         item {

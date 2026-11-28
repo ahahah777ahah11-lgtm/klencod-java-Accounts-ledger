@@ -177,10 +177,18 @@ class ItemsExcelImporter {
         columnMapping: Map<String, String>,
         existingProducts: List<ProductEntity>
     ): ItemsImportPreview {
-        val existingBySku = existingProducts
+        val currentSourceKey = fileName.trim().lowercase().takeIf { it.isNotBlank() }?.let {
+            "ITEMS_${fileType.trim().uppercase().ifBlank { "TABULAR" }}:$it"
+        }.orEmpty()
+        val effectiveProducts = if (currentSourceKey.isBlank()) {
+            existingProducts
+        } else {
+            existingProducts.filter { it.importSourceKey != currentSourceKey }
+        }
+        val existingBySku = effectiveProducts
             .filter { it.sku.isNotBlank() }
             .associateBy { it.sku.trim().lowercase() }
-        val existingByName = existingProducts
+        val existingByName = effectiveProducts
             .associateBy { it.name.trim().lowercase() }
 
         val seenBatchKeys = mutableSetOf<String>()

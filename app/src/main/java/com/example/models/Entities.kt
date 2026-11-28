@@ -12,7 +12,8 @@ import kotlinx.serialization.Serializable
     indices = [
         Index(value = ["phone"]),
         Index(value = ["fullName"]),
-        Index(value = ["status"])
+        Index(value = ["status"]),
+        Index(value = ["importSourceKey"])
     ]
 )
 data class CustomerEntity(
@@ -31,7 +32,8 @@ data class CustomerEntity(
     val isOptedOutSms: Boolean = false,
     val accountNumber: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val importSourceKey: String = ""
 )
 
 @Serializable
@@ -96,7 +98,7 @@ data class CurrencyEntity(
             onDelete = ForeignKey.RESTRICT
         )
     ],
-    indices = [Index(value = ["customerId"]), Index(value = ["dateMillis"])]
+    indices = [Index(value = ["customerId"]), Index(value = ["dateMillis"]), Index(value = ["importSourceKey"])]
 )
 data class DebtEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -110,7 +112,8 @@ data class DebtEntity(
     val notes: String = "",
     val referenceNumber: String = "",
     val invoiceId: Long? = null,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val importSourceKey: String = ""
 )
 
 @Serializable
@@ -124,7 +127,7 @@ data class DebtEntity(
             onDelete = ForeignKey.RESTRICT
         )
     ],
-    indices = [Index(value = ["customerId"]), Index(value = ["dateMillis"])]
+    indices = [Index(value = ["customerId"]), Index(value = ["dateMillis"]), Index(value = ["importSourceKey"])]
 )
 data class PaymentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -137,7 +140,8 @@ data class PaymentEntity(
     val referenceNumber: String = "",
     val transferId: Long? = null,
     val notes: String = "",
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val importSourceKey: String = ""
 )
 
 @Serializable
@@ -151,7 +155,7 @@ data class PaymentEntity(
             onDelete = ForeignKey.RESTRICT
         )
     ],
-    indices = [Index(value = ["customerId"])]
+    indices = [Index(value = ["customerId"]), Index(value = ["importSourceKey"])]
 )
 data class OpeningBalanceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -161,7 +165,8 @@ data class OpeningBalanceEntity(
     val dateMillis: Long = System.currentTimeMillis(),
     val sourceDescription: String = "",
     val notes: String = "",
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val importSourceKey: String = ""
 )
 
 @Serializable
@@ -175,7 +180,7 @@ data class OpeningBalanceEntity(
             onDelete = ForeignKey.RESTRICT
         )
     ],
-    indices = [Index(value = ["customerId"])]
+    indices = [Index(value = ["customerId"]), Index(value = ["importSourceKey"])]
 )
 data class AdjustmentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -186,7 +191,8 @@ data class AdjustmentEntity(
     val dateMillis: Long = System.currentTimeMillis(),
     val reason: String = "",
     val notes: String = "",
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val importSourceKey: String = ""
 )
 
 @Serializable
@@ -203,7 +209,8 @@ data class AdjustmentEntity(
     indices = [
         Index(value = ["customerId"]),
         Index(value = ["dateMillis"]),
-        Index(value = ["type"])
+        Index(value = ["type"]),
+        Index(value = ["importSourceKey"])
     ]
 )
 data class TransactionEntity(
@@ -219,7 +226,8 @@ data class TransactionEntity(
     val description: String = "",
     val referenceNumber: String = "",
     val notes: String = "",
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val importSourceKey: String = ""
 )
 
 @Serializable
@@ -502,7 +510,7 @@ data class SupplierEntity(
 @Serializable
 @Entity(
     tableName = "products",
-    indices = [Index(value = ["name"]), Index(value = ["sku"]), Index(value = ["supplierId"])]
+    indices = [Index(value = ["name"]), Index(value = ["sku"]), Index(value = ["supplierId"]), Index(value = ["importSourceKey"])]
 )
 data class ProductEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -518,7 +526,8 @@ data class ProductEntity(
     val supplierId: Long? = null,
     val supplierName: String = "",
     val notes: String = "",
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val importSourceKey: String = ""
 )
 
 @Serializable

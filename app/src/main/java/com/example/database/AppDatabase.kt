@@ -82,7 +82,7 @@ import kotlinx.coroutines.launch
         RecurringInvoiceEntity::class,
         SupplierEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -188,6 +188,31 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE customers ADD COLUMN importSourceKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_importSourceKey` ON `customers` (`importSourceKey`)")
+
+                db.execSQL("ALTER TABLE debts ADD COLUMN importSourceKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_debts_importSourceKey` ON `debts` (`importSourceKey`)")
+
+                db.execSQL("ALTER TABLE payments ADD COLUMN importSourceKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_payments_importSourceKey` ON `payments` (`importSourceKey`)")
+
+                db.execSQL("ALTER TABLE opening_balances ADD COLUMN importSourceKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_opening_balances_importSourceKey` ON `opening_balances` (`importSourceKey`)")
+
+                db.execSQL("ALTER TABLE adjustments ADD COLUMN importSourceKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_adjustments_importSourceKey` ON `adjustments` (`importSourceKey`)")
+
+                db.execSQL("ALTER TABLE transactions ADD COLUMN importSourceKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_importSourceKey` ON `transactions` (`importSourceKey`)")
+
+                db.execSQL("ALTER TABLE products ADD COLUMN importSourceKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_products_importSourceKey` ON `products` (`importSourceKey`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -200,7 +225,7 @@ abstract class AppDatabase : RoomDatabase() {
         private fun buildDatabase(appContext: Context): AppDatabase {
             lateinit var db: AppDatabase
             db = Room.databaseBuilder(appContext, AppDatabase::class.java, DATABASE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

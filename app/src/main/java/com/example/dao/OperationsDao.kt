@@ -134,6 +134,9 @@ interface OperationsDao {
     @Query("UPDATE products SET supplierName = :supplierName WHERE supplierId = :supplierId")
     suspend fun updateProductsSupplierName(supplierId: Long, supplierName: String)
 
+    @Query("DELETE FROM products WHERE importSourceKey = :sourceKey")
+    suspend fun deleteProductsByImportSource(sourceKey: String): Int
+
     @Query("SELECT * FROM inventory_movements ORDER BY dateMillis DESC, id DESC")
     fun observeInventoryMovements(): Flow<List<InventoryMovementEntity>>
 
@@ -243,6 +246,12 @@ interface OperationsDao {
 
     @Query("DELETE FROM recurring_invoices WHERE id = :id")
     suspend fun deleteRecurringInvoiceById(id: Long)
+
+    @Query("SELECT COUNT(*) FROM invoices WHERE customerId = :customerId")
+    suspend fun countInvoicesForCustomer(customerId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM vouchers WHERE customerId = :customerId")
+    suspend fun countVouchersForCustomer(customerId: Long): Int
 
     // Cleanup for restore
     @Query("DELETE FROM transfers") suspend fun deleteAllTransfers()

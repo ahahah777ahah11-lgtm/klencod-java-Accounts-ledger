@@ -19,12 +19,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MergeType
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DocumentScanner
-import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -216,7 +216,7 @@ fun OcrScannerScreen(
                 LedgerCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            androidx.compose.material3.Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            androidx.compose.material3.Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 if (strings.isArabic) "البيانات المستخرجة المهيكلة" else "Structured Invoice / Record Data",
                                 style = MaterialTheme.typography.titleMedium,
@@ -305,7 +305,7 @@ fun OcrScannerScreen(
 
                             PrimaryActionButton(
                                 text = if (strings.isArabic) "تعبئة في فاتورة جديدة" else "Populate in New Invoice",
-                                icon = Icons.Default.ReceiptLong,
+                                icon = Icons.AutoMirrored.Filled.ReceiptLong,
                                 onClick = {
                                     vm.prepareNewInvoiceFromOcr(buildEditedOcrInvoice(), currentOcr.confidenceNotes)
                                     onNavigate(InvoicesRoute(openNewForm = true))
@@ -327,7 +327,7 @@ fun OcrScannerScreen(
 
                         SecondaryActionButton(
                             text = if (strings.isArabic) "تحقق ودمج السجلات في Room" else "Validate & Merge Records to Room",
-                            icon = Icons.Default.MergeType,
+                            icon = Icons.AutoMirrored.Filled.MergeType,
                             enabled = currentOcr.ledgerRows.isNotEmpty(),
                             onClick = { vm.mergeOcrStructuredRowsToRoom() },
                             modifier = Modifier.fillMaxWidth().testTag("ocr_merge_ledger_button")

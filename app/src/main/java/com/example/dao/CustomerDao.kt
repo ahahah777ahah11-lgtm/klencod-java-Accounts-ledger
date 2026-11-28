@@ -46,6 +46,12 @@ interface CustomerDao {
     @Query("UPDATE customers SET lastTransactionDateMillis = :dateMillis, updatedAtMillis = :updatedAt WHERE id = :id")
     suspend fun updateLastTransactionDate(id: Long, dateMillis: Long, updatedAt: Long = System.currentTimeMillis())
 
+    @Query("SELECT * FROM customers WHERE importSourceKey = :sourceKey ORDER BY id ASC")
+    suspend fun getCustomersByImportSource(sourceKey: String): List<CustomerEntity>
+
+    @Query("DELETE FROM customers WHERE id = :id")
+    suspend fun deleteCustomerById(id: Long)
+
     @Query("DELETE FROM customers")
     suspend fun deleteAll()
 }

@@ -1020,6 +1020,13 @@ class LedgerRepository(private val db: AppDatabase) {
                 return newId to clean
             }
 
+            val sourceKey = preview.fileName.trim().lowercase().takeIf { it.isNotBlank() }?.let {
+                "ITEMS_${preview.fileType.trim().uppercase().ifBlank { "TABULAR" }}:$it"
+            }.orEmpty()
+            if (sourceKey.isNotBlank() && preview.parsedRows.any { it.isValid }) {
+                opsDao.deleteProductsByImportSource(sourceKey)
+            }
+
             val existingSkuMap = opsDao.getAllProductsOnce()
                 .filter { it.sku.isNotBlank() }
                 .associateBy { it.sku.trim().lowercase() }
@@ -1078,7 +1085,8 @@ class LedgerRepository(private val db: AppDatabase) {
                         supplierId = supId,
                         supplierName = supName,
                         notes = row.notes,
-                        updatedAtMillis = now
+                        updatedAtMillis = now,
+                        importSourceKey = sourceKey
                     )
                     val newId = opsDao.insertProduct(newEntity)
                     val saved = newEntity.copy(id = newId)
@@ -2296,7 +2304,8 @@ class LedgerRepository(private val db: AppDatabase) {
         currencyCode: String,
         accountId: Long?,
         referenceNumber: String,
-        invoiceId: Long?
+        invoiceId: Long?,
+        importSourceKey: String = ""
     ): Long {
         val debtId = accountingDao.insertDebt(
             DebtEntity(
@@ -2309,7 +2318,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 description = description,
                 notes = notes,
                 referenceNumber = referenceNumber,
-                invoiceId = invoiceId
+                invoiceId = invoiceId,
+                importSourceKey = importSourceKey
             )
         )
         val prevBalance = computeCurrentBalanceInternal(customerId)
@@ -2326,7 +2336,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 dateMillis = dateMillis,
                 description = description.ifBlank { "Debt" },
                 referenceNumber = referenceNumber,
-                notes = notes
+                notes = notes,
+                importSourceKey = importSourceKey
             )
         )
         customerDao.updateLastTransactionDate(customerId, dateMillis)
@@ -2351,7 +2362,8 @@ class LedgerRepository(private val db: AppDatabase) {
         currencyCode: String,
         accountId: Long?,
         transferId: Long?,
-        txType: TransactionType
+        txType: TransactionType,
+        importSourceKey: String = ""
     ): Long {
         val paymentId = accountingDao.insertPayment(
             PaymentEntity(
@@ -2363,7 +2375,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 paymentMethod = paymentMethod,
                 referenceNumber = referenceNumber,
                 transferId = transferId,
-                notes = notes
+                notes = notes,
+                importSourceKey = importSourceKey
             )
         )
         val prevBalance = computeCurrentBalanceInternal(customerId)
@@ -2380,7 +2393,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 dateMillis = dateMillis,
                 description = "Payment ($paymentMethod)",
                 referenceNumber = referenceNumber,
-                notes = notes
+                notes = notes,
+                importSourceKey = importSourceKey
             )
         )
         customerDao.updateLastTransactionDate(customerId, dateMillis)
@@ -2401,7 +2415,8 @@ class LedgerRepository(private val db: AppDatabase) {
         currencyCode: String,
         dateMillis: Long,
         sourceDescription: String,
-        notes: String
+        notes: String,
+        importSourceKey: String = ""
     ): Long {
         val obId = accountingDao.insertOpeningBalance(
             OpeningBalanceEntity(
@@ -2410,7 +2425,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 amount = amount,
                 dateMillis = dateMillis,
                 sourceDescription = sourceDescription,
-                notes = notes
+                notes = notes,
+                importSourceKey = importSourceKey
             )
         )
         val prevBalance = computeCurrentBalanceInternal(customerId)
@@ -2425,7 +2441,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 balanceAfter = newBalance,
                 dateMillis = dateMillis,
                 description = sourceDescription.ifBlank { "Opening Balance" },
-                notes = notes
+                notes = notes,
+                importSourceKey = importSourceKey
             )
         )
         customerDao.updateLastTransactionDate(customerId, dateMillis)
@@ -2439,7 +2456,8 @@ class LedgerRepository(private val db: AppDatabase) {
         currencyCode: String,
         dateMillis: Long,
         reason: String,
-        notes: String
+        notes: String,
+        importSourceKey: String = ""
     ): Long {
         val adjId = accountingDao.insertAdjustment(
             AdjustmentEntity(
@@ -2449,7 +2467,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 isDebit = isDebit,
                 dateMillis = dateMillis,
                 reason = reason,
-                notes = notes
+                notes = notes,
+                importSourceKey = importSourceKey
             )
         )
         val prevBalance = computeCurrentBalanceInternal(customerId)
@@ -2464,7 +2483,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 balanceAfter = newBalance,
                 dateMillis = dateMillis,
                 description = reason.ifBlank { "Balance Adjustment" },
-                notes = notes
+                notes = notes,
+                importSourceKey = importSourceKey
             )
         )
     }
