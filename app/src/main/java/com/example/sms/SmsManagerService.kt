@@ -188,10 +188,19 @@ class SmsManagerService(
 
             val sentAction = "com.example.SMS_SENT_$logId"
             val deliveredAction = "com.example.SMS_DELIVERED_$logId"
+            val unregistered = java.util.concurrent.atomic.AtomicBoolean(false)
+            lateinit var receiver: BroadcastReceiver
+            fun unregisterSafely() {
+                if (unregistered.compareAndSet(false, true)) {
+                    try {
+                        context.applicationContext.unregisterReceiver(receiver)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
 
-            val receiver = object : BroadcastReceiver() {
+            receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
-                    val self = this
                     val act = intent?.action ?: return
                     val code = resultCode
                     CoroutineScope(Dispatchers.IO).launch {
@@ -203,10 +212,7 @@ class SmsManagerService(
                                         SmsLogStatus.FAILED.name,
                                         "SMS radio send failed (code=$code)"
                                     )
-                                    try {
-                                        context.applicationContext.unregisterReceiver(self)
-                                    } catch (_: Exception) {
-                                    }
+                                    unregisterSafely()
                                 }
                             }
                             deliveredAction -> {
@@ -219,10 +225,7 @@ class SmsManagerService(
                                         "Delivery unconfirmed (code=$code)"
                                     )
                                 }
-                                try {
-                                    context.applicationContext.unregisterReceiver(self)
-                                } catch (_: Exception) {
-                                }
+                                unregisterSafely()
                             }
                         }
                     }
@@ -240,6 +243,12 @@ class SmsManagerService(
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
 
+            // Guarantee receiver cleanup if carrier never returns a delivery broadcast
+            CoroutineScope(Dispatchers.IO).launch {
+                kotlinx.coroutines.delay(90_000L)
+                unregisterSafely()
+            }
+
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val sentIntent = Intent(sentAction).setPackage(context.packageName)
             val deliveredIntent = Intent(deliveredAction).setPackage(context.packageName)
@@ -247,12 +256,17 @@ class SmsManagerService(
             val deliveredPi = PendingIntent.getBroadcast(context, logId.toInt() + 100000, deliveredIntent, flags)
 
             val parts = smsManager.divideMessage(message)
-            if (parts.size > 1) {
-                val sentList = ArrayList<PendingIntent>(parts.size).apply { repeat(parts.size) { add(sentPi) } }
-                val delList = ArrayList<PendingIntent>(parts.size).apply { repeat(parts.size) { add(deliveredPi) } }
-                smsManager.sendMultipartTextMessage(cleanPhone, null, parts, sentList, delList)
-            } else {
-                smsManager.sendTextMessage(cleanPhone, null, message, sentPi, deliveredPi)
+            try {
+                if (parts.size > 1) {
+                    val sentList = ArrayList<PendingIntent>(parts.size).apply { repeat(parts.size) { add(sentPi) } }
+                    val delList = ArrayList<PendingIntent>(parts.size).apply { repeat(parts.size) { add(deliveredPi) } }
+                    smsManager.sendMultipartTextMessage(cleanPhone, null, parts, sentList, delList)
+                } else {
+                    smsManager.sendTextMessage(cleanPhone, null, message, sentPi, deliveredPi)
+                }
+            } catch (sendEx: Exception) {
+                unregisterSafely()
+                throw sendEx
             }
             Result.success(logId)
         } catch (e: Exception) {

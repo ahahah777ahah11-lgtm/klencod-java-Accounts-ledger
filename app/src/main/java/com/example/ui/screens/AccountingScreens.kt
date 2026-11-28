@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -525,12 +528,35 @@ fun RemindersCenterScreen(
     val templates by vm.smsTemplates.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
+    val context = LocalContext.current
 
     var tab by remember { mutableStateOf("UPCOMING") } // UPCOMING, OVERDUE, HISTORY, CONFIG
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var daysBeforeText by remember(settings) { mutableStateOf(settings.reminderDaysBeforeDue.toString()) }
     var sendHourText by remember(settings) { mutableStateOf(settings.reminderHourOfDay.toString()) }
     var maxCountText by remember(settings) { mutableStateOf(settings.maxReminderCount.toString()) }
+    var pendingBulkTargets by remember { mutableStateOf<List<Pair<com.example.models.CustomerSummary, String>>?>(null) }
+    var pendingSingleReminder by remember { mutableStateOf<Triple<com.example.models.CustomerSummary, ReminderPhase, String>?>(null) }
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val bulk = pendingBulkTargets
+        val single = pendingSingleReminder
+        pendingBulkTargets = null
+        pendingSingleReminder = null
+        if (granted) {
+            if (bulk != null) {
+                vm.sendBulkDirectSms(bulk, markAsReminder = true)
+            } else if (single != null) {
+                val (cs, phase, tpl) = single
+                val msg = SmsTemplateEngine.renderMessage(tpl, cs, settings, currency)
+                vm.sendSmsToCustomer(cs, msg, SmsMethod.DIRECT_SMS, markAsReminder = true, reminderPhase = phase, templateToRenderFresh = tpl)
+            }
+        } else {
+            vm.postMessage(if (strings.isArabic) "صلاحية SEND_SMS مطلوبة للإرسال المباشر" else "SEND_SMS permission required for direct SMS")
+        }
+    }
 
     val customerMap = customers.associateBy { it.customer.id }
     val filteredEvaluations = remember(evaluations, tab) {
@@ -589,7 +615,13 @@ fun RemindersCenterScreen(
                             if (targets.isEmpty()) {
                                 vm.postMessage(if (strings.isArabic) "اختر عملاء مؤهلين" else "Select eligible customers")
                             } else {
-                                vm.sendBulkDirectSms(targets, markAsReminder = true)
+                                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    vm.sendBulkDirectSms(targets, markAsReminder = true)
+                                } else {
+                                    pendingBulkTargets = targets
+                                    smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f)
@@ -700,7 +732,17 @@ fun RemindersCenterScreen(
                                         val tpl = phaseTemplate?.body ?: "مرحبًا {اسم_العميل}، رصيدك المستحق هو {الرصيد}."
                                         val msg = SmsTemplateEngine.renderMessage(tpl, cs, settings, currency)
                                         val method = runCatching { SmsMethod.valueOf(settings.defaultSmsMethod) }.getOrDefault(SmsMethod.INTENT_APP)
-                                        vm.sendSmsToCustomer(cs, msg, method, markAsReminder = true, reminderPhase = ev.phase, templateToRenderFresh = tpl)
+                                        if (method == SmsMethod.DIRECT_SMS) {
+                                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+                                            if (granted) {
+                                                vm.sendSmsToCustomer(cs, msg, method, markAsReminder = true, reminderPhase = ev.phase, templateToRenderFresh = tpl)
+                                            } else {
+                                                pendingSingleReminder = Triple(cs, ev.phase, tpl)
+                                                smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                                            }
+                                        } else {
+                                            vm.sendSmsToCustomer(cs, msg, method, markAsReminder = true, reminderPhase = ev.phase, templateToRenderFresh = tpl)
+                                        }
                                     }
                                 ) {
                                     Icon(Icons.Default.Sms, null)

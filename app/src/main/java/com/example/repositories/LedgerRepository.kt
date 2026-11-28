@@ -60,6 +60,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
 class LedgerRepository(private val db: AppDatabase) {
@@ -70,6 +71,11 @@ class LedgerRepository(private val db: AppDatabase) {
     private val systemDao = db.systemDao()
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    private fun nextDocumentCode(prefix: String, timeMillis: Long = System.currentTimeMillis()): String {
+        val seq = (docSequence.incrementAndGet() % 1000L).toString().padStart(3, '0')
+        return "$prefix-${timeMillis.toString().takeLast(6)}-$seq"
+    }
 
     val settingsFlow: Flow<SettingsEntity> = systemDao.observeSettings().map { it ?: SettingsEntity() }
     val allTransactionsFlow: Flow<List<TransactionEntity>> = accountingDao.observeAllTransactions()
@@ -359,6 +365,8 @@ class LedgerRepository(private val db: AppDatabase) {
 
     // Scheduled & Incoming SMS Logs
     suspend fun saveScheduledMessage(msg: ScheduledMessageEntity): Long = msgDao.insertScheduledMessage(msg)
+    suspend fun updateScheduledMessageStatus(msg: ScheduledMessageEntity, status: String) =
+        msgDao.updateScheduledMessage(msg.copy(status = status))
     suspend fun deleteScheduledMessage(msg: ScheduledMessageEntity) = msgDao.deleteScheduledMessage(msg)
 
     suspend fun logIncomingSms(
@@ -589,12 +597,12 @@ class LedgerRepository(private val db: AppDatabase) {
                         customerDao.updateCustomer(
                             existing.copy(
                                 dueDateMillis = dueDateMillis,
-                                lastTransactionDateMillis = dateMillis,
                                 updatedAtMillis = System.currentTimeMillis()
                             )
                         )
                     }
                 }
+                recalculateCustomerRunningBalancesInternal(customerId)
                 val cust = customerDao.getCustomerById(customerId)
                 logNotification(
                     type = NotificationType.NEW_DEBT,
@@ -655,10 +663,10 @@ class LedgerRepository(private val db: AppDatabase) {
                     transferId = null,
                     txType = TransactionType.PAYMENT
                 )
-                val newBal = stopRemindersIfSettled(customerId)
+                val newBal = recalculateCustomerRunningBalancesInternal(customerId)
                 val cust = customerDao.getCustomerById(customerId)
                 if (issueReceiptBond) {
-                    val voucherNum = referenceNumber.trim().ifBlank { "RCV-${dateMillis.toString().takeLast(6)}" }
+                    val voucherNum = referenceNumber.trim().ifBlank { nextDocumentCode("RCV", dateMillis) }
                     opsDao.insertVoucher(
                         VoucherEntity(
                             voucherNumber = voucherNum,
@@ -855,7 +863,7 @@ class LedgerRepository(private val db: AppDatabase) {
                         status = TransferStatus.CONFIRMED.name
                     )
                 )
-                stopRemindersIfSettled(customerId)
+                recalculateCustomerRunningBalancesInternal(customerId)
                 accountingDao.insertAuditLog(
                     AuditLogEntity(
                         actionType = "TRANSFER_CONFIRMED_TO_PAYMENT",
@@ -1207,7 +1215,7 @@ class LedgerRepository(private val db: AppDatabase) {
             val id = db.withTransaction {
                 val now = System.currentTimeMillis()
                 val effectiveDate = if (dateMillis > 0L) dateMillis else now
-                val number = "INV-${now.toString().takeLast(6)}"
+                val number = nextDocumentCode("INV", now)
                 val effectiveAccountId = accountId ?: opsDao.getAllAccountsOnce().firstOrNull { it.isDefault }?.id
                 var createdDebtTxId: Long? = null
                 if (customerId != null && total > 0.0) {
@@ -1241,11 +1249,8 @@ class LedgerRepository(private val db: AppDatabase) {
                             transferId = null,
                             txType = TransactionType.PAYMENT
                         )
-                        stopRemindersIfSettled(customerId)
                     }
-                    if (effectiveDate < now) {
-                        recalculateCustomerRunningBalancesInternal(customerId)
-                    }
+                    recalculateCustomerRunningBalancesInternal(customerId)
                 }
                 items.forEach { item ->
                     if (item.productId != null) {
@@ -1555,7 +1560,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     }
                 }
                 val prefix = if (type == "RECEIPT") "RCV" else "PAY"
-                val voucherNumber = "$prefix-${now.toString().takeLast(6)}"
+                val voucherNumber = nextDocumentCode(prefix, now)
                 val voucherId = opsDao.insertVoucher(
                     VoucherEntity(
                         voucherNumber = voucherNumber,
@@ -1586,7 +1591,7 @@ class LedgerRepository(private val db: AppDatabase) {
                             transferId = null,
                             txType = TransactionType.PAYMENT
                         )
-                        val newBal = stopRemindersIfSettled(customerId)
+                        val newBal = recalculateCustomerRunningBalancesInternal(customerId)
                         logNotification(
                             type = NotificationType.NEW_PAYMENT,
                             title = "سند قبض • ${cust?.fullName ?: partyName}",
@@ -1616,6 +1621,7 @@ class LedgerRepository(private val db: AppDatabase) {
                             referenceNumber = voucherNumber,
                             invoiceId = null
                         )
+                        recalculateCustomerRunningBalancesInternal(customerId)
                         logNotification(
                             type = NotificationType.NEW_DEBT,
                             title = "سند صرف • ${cust?.fullName ?: partyName}",
@@ -1943,10 +1949,10 @@ class LedgerRepository(private val db: AppDatabase) {
                 val fromAcc = accounts[fromAccountId] ?: throw IllegalStateException("Source account not found")
                 val toAcc = accounts[toAccountId] ?: throw IllegalStateException("Destination account not found")
                 val now = System.currentTimeMillis()
-                val ref = now.toString().takeLast(6)
+                val ref = nextDocumentCode("TRF", now)
                 opsDao.insertVoucher(
                     VoucherEntity(
-                        voucherNumber = "TRF-OUT-$ref",
+                        voucherNumber = "$ref-OUT",
                         type = "DISBURSEMENT",
                         partyName = toAcc.name,
                         customerId = null,
@@ -1961,7 +1967,7 @@ class LedgerRepository(private val db: AppDatabase) {
                 )
                 opsDao.insertVoucher(
                     VoucherEntity(
-                        voucherNumber = "TRF-IN-$ref",
+                        voucherNumber = "$ref-IN",
                         type = "RECEIPT",
                         partyName = fromAcc.name,
                         customerId = null,
@@ -2508,6 +2514,8 @@ class LedgerRepository(private val db: AppDatabase) {
     }
 
     companion object {
+        private val docSequence = AtomicLong(0L)
+
         fun computeCustomerSummary(
             customer: CustomerEntity,
             transactions: List<TransactionEntity>,

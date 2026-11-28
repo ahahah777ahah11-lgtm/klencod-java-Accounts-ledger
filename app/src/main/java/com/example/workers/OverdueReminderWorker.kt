@@ -12,7 +12,6 @@ import com.example.models.NotificationType
 import com.example.models.ReminderPhase
 import com.example.notifications.NotificationHelper
 import com.example.repositories.LedgerRepository
-import com.example.sms.SmsManagerService
 import java.util.concurrent.TimeUnit
 
 class OverdueReminderWorker(
@@ -23,10 +22,28 @@ class OverdueReminderWorker(
     override suspend fun doWork(): Result {
         return try {
             val db = AppDatabase.getInstance(applicationContext)
+            executeReminderAndSchedulePass(applicationContext, db)
+            Result.success()
+        } catch (e: Exception) {
+            try {
+                val db = AppDatabase.getInstance(applicationContext)
+                LedgerRepository(db).logTechnicalError("OverdueReminderWorker", e.message ?: "Worker error", e.stackTraceToString())
+            } catch (_: Exception) {
+            }
+            Result.retry()
+        }
+    }
+
+    companion object {
+        private const val PERIODIC_WORK_NAME = "smart_ledger_overdue_check"
+
+        internal suspend fun executeReminderAndSchedulePass(
+            context: Context,
+            db: AppDatabase,
+            now: Long = System.currentTimeMillis()
+        ) {
             val repo = LedgerRepository(db)
-            val smsService = SmsManagerService(applicationContext, db.messagingDao())
             val settings = repo.getSettings()
-            val now = System.currentTimeMillis()
             val isArabic = settings.languageCode != "en"
 
             // 1. Evaluate all reminder phases (BEFORE_DUE, ON_DUE, AFTER_DUE) & auto-stop settled accounts
@@ -41,7 +58,7 @@ class OverdueReminderWorker(
                 val body = if (isArabic) "يوجد $overdueCount عملاء تجاوزوا تاريخ الاستحقاق." else "$overdueCount customers have overdue balances."
                 repo.logNotification(NotificationType.OVERDUE_ALERT, title, body, targetRoute = "REMINDERS")
                 NotificationHelper.showTypedNotification(
-                    context = applicationContext,
+                    context = context,
                     type = NotificationType.OVERDUE_ALERT,
                     title = title,
                     body = body,
@@ -56,7 +73,7 @@ class OverdueReminderWorker(
                 val body = if (isArabic) "يوجد $dueSoonCount عملاء مستحقين اليوم أو قريباً." else "$dueSoonCount customers are due soon or today."
                 repo.logNotification(NotificationType.DUE_DATE_SOON, title, body, targetRoute = "REMINDERS")
                 NotificationHelper.showTypedNotification(
-                    context = applicationContext,
+                    context = context,
                     type = NotificationType.DUE_DATE_SOON,
                     title = title,
                     body = body,
@@ -66,41 +83,26 @@ class OverdueReminderWorker(
                 )
             }
 
-            // 2. Dispatch scheduled messages that have reached their scheduledAtMillis
+            // 2. Flag due scheduled messages for explicit user dispatch (never send SMS silently in background)
             val scheduledDue = db.messagingDao().getAllScheduledMessagesOnce()
                 .filter { it.status == "PENDING" && it.scheduledAtMillis <= now }
             for (msg in scheduledDue) {
-                if (smsService.hasSendSmsPermission()) {
-                    val res = smsService.sendDirectSms(
-                        customerId = msg.customerId,
-                        customerName = msg.customerName,
-                        phone = msg.phoneNumber,
-                        message = msg.messageBody,
-                        category = msg.category
-                    )
-                    db.messagingDao().updateScheduledMessage(
-                        msg.copy(status = if (res.isSuccess) "SENT" else "FAILED")
-                    )
-                } else {
-                    val title = if (isArabic) "رسالة مجدولة بانتظار الإرسال" else "Scheduled SMS Ready"
-                    val body = if (isArabic) "رسالة لـ ${msg.customerName} جاهزة للتنفيذ." else "Scheduled message for ${msg.customerName} requires user action."
-                    repo.logNotification(NotificationType.SCHEDULED_TASK, title, body, targetRoute = "SMS_HUB", targetId = msg.id)
-                }
+                db.messagingDao().updateScheduledMessage(msg.copy(status = "READY_FOR_USER"))
+                val title = if (isArabic) "رسالة مجدولة بانتظار الإرسال" else "Scheduled SMS Ready"
+                val body = if (isArabic) "رسالة لـ ${msg.customerName} جاهزة للإرسال بموافقتك." else "Scheduled message for ${msg.customerName} is ready for your approval."
+                repo.logNotification(NotificationType.SCHEDULED_TASK, title, body, targetRoute = "SMS_HUB", targetId = msg.id)
+                NotificationHelper.showTypedNotification(
+                    context = context,
+                    type = NotificationType.SCHEDULED_TASK,
+                    title = title,
+                    body = body,
+                    preference = prefs[NotificationType.SCHEDULED_TASK.name],
+                    settings = settings,
+                    targetRoute = "SMS_HUB",
+                    targetId = msg.id
+                )
             }
-
-            Result.success()
-        } catch (e: Exception) {
-            try {
-                val db = AppDatabase.getInstance(applicationContext)
-                LedgerRepository(db).logTechnicalError("OverdueReminderWorker", e.message ?: "Worker error", e.stackTraceToString())
-            } catch (_: Exception) {
-            }
-            Result.retry()
         }
-    }
-
-    companion object {
-        private const val PERIODIC_WORK_NAME = "smart_ledger_overdue_check"
 
         fun schedulePeriodic(context: Context, enabled: Boolean) {
             val wm = WorkManager.getInstance(context)

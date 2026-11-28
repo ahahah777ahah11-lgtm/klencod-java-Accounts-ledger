@@ -48,6 +48,7 @@ class GoogleDriveBackupService(
         private const val SCOPE_DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
         private const val DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
         private const val DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
+        private val SAFE_DRIVE_ID_REGEX = Regex("^[a-zA-Z0-9._-]+$")
     }
 
     suspend fun requestOrCheckDriveAuthorization(activity: Activity? = null): DriveAuthorizationState {
@@ -157,7 +158,7 @@ class GoogleDriveBackupService(
             }.toString()
 
             val multipartBody = MultipartBody.Builder()
-                .setType(MultipartBody.FORM)
+                .setType("multipart/related".toMediaType())
                 .addPart(
                     metadata.toRequestBody("application/json; charset=UTF-8".toMediaType())
                 )
@@ -170,8 +171,9 @@ class GoogleDriveBackupService(
                 .header("Authorization", "Bearer $accessToken")
 
             val request = if (existingId != null) {
+                val safeId = requireSafeDriveFileId(existingId)
                 reqBuilder
-                    .url("$DRIVE_UPLOAD_URL/$existingId?uploadType=multipart&fields=id,name,modifiedTime,size")
+                    .url("$DRIVE_UPLOAD_URL/$safeId?uploadType=multipart&fields=id,name,modifiedTime,size")
                     .patch(multipartBody)
                     .build()
             } else {
@@ -205,8 +207,9 @@ class GoogleDriveBackupService(
 
     suspend fun downloadBackupJson(accessToken: String, fileId: String): Result<String> = withContext(Dispatchers.IO) {
         try {
+            val safeId = requireSafeDriveFileId(fileId)
             val request = Request.Builder()
-                .url("$DRIVE_FILES_URL/$fileId?alt=media")
+                .url("$DRIVE_FILES_URL/$safeId?alt=media")
                 .header("Authorization", "Bearer $accessToken")
                 .get()
                 .build()
@@ -222,6 +225,14 @@ class GoogleDriveBackupService(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    internal fun requireSafeDriveFileId(rawId: String): String {
+        val trimmed = rawId.trim()
+        require(trimmed.isNotEmpty() && SAFE_DRIVE_ID_REGEX.matches(trimmed) && !trimmed.contains("..")) {
+            "Invalid Google Drive file ID"
+        }
+        return trimmed
     }
 
     private fun formatDriveHttpError(code: Int, body: String): String {

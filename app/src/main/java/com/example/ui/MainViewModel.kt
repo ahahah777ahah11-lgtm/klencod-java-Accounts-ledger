@@ -901,6 +901,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.deleteScheduledMessage(msg) }
     }
 
+    fun dispatchScheduledMessage(msg: ScheduledMessageEntity, method: SmsMethod) {
+        viewModelScope.launch {
+            val s = settings.value
+            val result = if (method == SmsMethod.DIRECT_SMS) {
+                smsService.sendDirectSms(
+                    customerId = msg.customerId,
+                    customerName = msg.customerName,
+                    phone = msg.phoneNumber,
+                    message = msg.messageBody,
+                    category = msg.category
+                )
+            } else {
+                smsService.openMessagingApp(
+                    customerId = msg.customerId,
+                    customerName = msg.customerName,
+                    phone = msg.phoneNumber,
+                    message = msg.messageBody,
+                    category = msg.category
+                )
+            }
+            if (result.isSuccess) {
+                val newStatus = if (method == SmsMethod.DIRECT_SMS) "SENT_REQUESTED" else "OPENED_APP"
+                repo.updateScheduledMessageStatus(msg, newStatus)
+                postMessage(
+                    if (s.languageCode != "en") {
+                        if (method == SmsMethod.DIRECT_SMS) "تم إرسال الرسالة المجدولة" else "تم فتح تطبيق الرسائل"
+                    } else {
+                        if (method == SmsMethod.DIRECT_SMS) "Scheduled SMS requested" else "Messaging app opened"
+                    }
+                )
+            } else {
+                repo.updateScheduledMessageStatus(msg, "FAILED")
+                postMessage(result.exceptionOrNull()?.message ?: "SMS dispatch failed")
+            }
+        }
+    }
+
     fun logIncomingSms(phoneNumber: String, customerName: String, body: String, customerId: Long? = null) {
         if (phoneNumber.isBlank() || body.isBlank()) return
         viewModelScope.launch {

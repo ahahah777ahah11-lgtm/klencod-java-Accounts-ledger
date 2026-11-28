@@ -698,7 +698,21 @@ fun SmsHubScreen(
     var inPhone by remember { mutableStateOf("") }
     var inName by remember { mutableStateOf("") }
     var inBody by remember { mutableStateOf("") }
+    var pendingScheduledDirect by remember { mutableStateOf<com.example.models.ScheduledMessageEntity?>(null) }
+    val context = LocalContext.current
     val isDefaultSms = remember { vm.smsService.isDefaultSmsApp() }
+
+    val scheduledSmsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val target = pendingScheduledDirect
+        pendingScheduledDirect = null
+        if (granted && target != null) {
+            vm.dispatchScheduledMessage(target, SmsMethod.DIRECT_SMS)
+        } else if (!granted) {
+            vm.postMessage(if (strings.isArabic) "صلاحية SEND_SMS مرفوضة، استخدم تطبيق الرسائل" else "SEND_SMS denied; use Messaging App method")
+        }
+    }
 
     val filteredLogs = remember(smsLogs, tab, search, catFilter) {
         smsLogs.filter { log ->
@@ -791,15 +805,53 @@ fun SmsHubScreen(
         if (tab == "SCHEDULED") {
             if (scheduled.isEmpty()) item { EmptyStateCard(strings.noDataYet, "") }
             else items(scheduled, key = { it.id }) { m ->
+                val statusColor = when (m.status) {
+                    "READY_FOR_USER" -> semantic.warning
+                    "SENT_REQUESTED", "OPENED_APP", "SENT" -> semantic.success
+                    "FAILED" -> semantic.danger
+                    else -> MaterialTheme.colorScheme.primary
+                }
                 LedgerCard {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("${m.customerName} (${m.phoneNumber})", fontWeight = FontWeight.Bold)
-                            Text(m.messageBody, style = MaterialTheme.typography.bodySmall)
-                            Text("${Formatters.formatDateTime(m.scheduledAtMillis, strings.isArabic)} • ${m.status}", style = MaterialTheme.typography.labelSmall)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${m.customerName} (${m.phoneNumber})", fontWeight = FontWeight.Bold)
+                                Text(m.messageBody, style = MaterialTheme.typography.bodySmall)
+                                Text(Formatters.formatDateTime(m.scheduledAtMillis, strings.isArabic), style = MaterialTheme.typography.labelSmall)
+                            }
+                            StatusPill(m.status, statusColor, statusColor.copy(alpha = 0.14f))
+                            IconButton(
+                                onClick = { vm.deleteScheduledMessage(m) },
+                                modifier = Modifier.testTag("delete_scheduled_${m.id}")
+                            ) {
+                                Icon(Icons.Default.Delete, strings.delete, tint = semantic.danger)
+                            }
                         }
-                        IconButton(onClick = { vm.deleteScheduledMessage(m) }) {
-                            Icon(Icons.Default.Delete, strings.delete, tint = semantic.danger)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { vm.dispatchScheduledMessage(m, SmsMethod.INTENT_APP) },
+                                modifier = Modifier.weight(1f).testTag("send_scheduled_app_${m.id}")
+                            ) {
+                                Icon(Icons.Default.Sms, null)
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (strings.isArabic) "تطبيق الرسائل" else "Messaging App")
+                            }
+                            Button(
+                                onClick = {
+                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        vm.dispatchScheduledMessage(m, SmsMethod.DIRECT_SMS)
+                                    } else {
+                                        pendingScheduledDirect = m
+                                        scheduledSmsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).testTag("send_scheduled_direct_${m.id}")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Send, null)
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (strings.isArabic) "إرسال مباشر" else "Direct SMS")
+                            }
                         }
                     }
                 }
