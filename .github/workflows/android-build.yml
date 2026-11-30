@@ -1,0 +1,127 @@
+name: Android CI - Debug & Signed Release APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & Verify Debug and Release APKs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Prepare Debug Keystore
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > debug.keystore
+          fi
+          test -s debug.keystore
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Run Unit Tests
+        run: gradle :app:testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK (Independent of Release Secrets)
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Verify Debug APK Signature
+        run: |
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$DEBUG_APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --print-certs "$DEBUG_APK"
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: smart-ledger-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Validate Release Signing Secrets
+        id: release_secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          MISSING=""
+          [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING="$MISSING RELEASE_KEYSTORE_BASE64"
+          [ -z "$RELEASE_KEYSTORE_PASSWORD" ] && MISSING="$MISSING RELEASE_KEYSTORE_PASSWORD"
+          [ -z "$RELEASE_KEY_ALIAS" ] && MISSING="$MISSING RELEASE_KEY_ALIAS"
+          [ -z "$RELEASE_KEY_PASSWORD" ] && MISSING="$MISSING RELEASE_KEY_PASSWORD"
+
+          if [ -n "$MISSING" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Skipping signed Release APK because GitHub Actions secret(s) are missing:$MISSING. Debug APK built and verified successfully."
+            {
+              echo "### Signed Release APK Skipped"
+              echo "The following GitHub Actions secret(s) are not configured:"
+              for s in $MISSING; do
+                echo "- \`$s\`"
+              done
+              echo ""
+              echo "The **Debug APK** build remained independent and succeeded."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "All required Release signing secrets are present."
+          fi
+
+      - name: Decode Release Keystore & Build Signed Release APK
+        if: steps.release_secrets.outputs.ready == 'true'
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          umask 077
+          KEYSTORE_FILE="$RUNNER_TEMP/release-keystore.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "::error::Decoded Release keystore is empty or invalid Base64."
+            exit 1
+          fi
+          export RELEASE_KEYSTORE_PATH="$KEYSTORE_FILE"
+          gradle :app:assembleRelease --no-daemon
+
+      - name: Verify Signed Release APK
+        if: steps.release_secrets.outputs.ready == 'true'
+        run: |
+          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$RELEASE_APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --print-certs "$RELEASE_APK"
+
+      - name: Upload Signed Release APK
+        if: steps.release_secrets.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smart-ledger-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Remove Temporary Release Keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-keystore.jks"

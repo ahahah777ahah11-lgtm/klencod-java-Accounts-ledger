@@ -27,11 +27,24 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      val releaseKeystorePath = providers.environmentVariable("RELEASE_KEYSTORE_PATH").orNull
+        ?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable("KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
+        ?: "${rootDir}/my-upload-key.jks"
+      val releaseStorePassword = providers.environmentVariable("RELEASE_KEYSTORE_PASSWORD").orNull
+        ?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable("STORE_PASSWORD").orNull
+      val releaseKeyAlias = providers.environmentVariable("RELEASE_KEY_ALIAS").orNull
+        ?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable("KEY_ALIAS").orNull?.takeIf { it.isNotBlank() }
+        ?: "upload"
+      val releaseKeyPassword = providers.environmentVariable("RELEASE_KEY_PASSWORD").orNull
+        ?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable("KEY_PASSWORD").orNull
+      storeFile = file(releaseKeystorePath)
+      storePassword = releaseStorePassword
+      keyAlias = releaseKeyAlias
+      keyPassword = releaseKeyPassword
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -77,6 +90,41 @@ android {
         "META-INF/LICENSE.txt",
         "META-INF/NOTICE",
         "META-INF/NOTICE.txt"
+      )
+    }
+  }
+}
+
+val releaseKeystoreFileForValidation = file(
+  providers.environmentVariable("RELEASE_KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
+    ?: providers.environmentVariable("KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
+    ?: "${rootDir}/my-upload-key.jks"
+)
+val hasReleaseStorePassword = !providers.environmentVariable("RELEASE_KEYSTORE_PASSWORD").orNull.isNullOrBlank() ||
+  !providers.environmentVariable("STORE_PASSWORD").orNull.isNullOrBlank()
+val hasReleaseKeyAlias = !providers.environmentVariable("RELEASE_KEY_ALIAS").orNull.isNullOrBlank() ||
+  !providers.environmentVariable("KEY_ALIAS").orNull.isNullOrBlank() ||
+  !providers.environmentVariable("KEYSTORE_PATH").orNull.isNullOrBlank()
+val hasReleaseKeyPassword = !providers.environmentVariable("RELEASE_KEY_PASSWORD").orNull.isNullOrBlank() ||
+  !providers.environmentVariable("KEY_PASSWORD").orNull.isNullOrBlank()
+
+tasks.matching { it.name == "validateSigningRelease" }.configureEach {
+  val ksFile = releaseKeystoreFileForValidation
+  val hasStorePass = hasReleaseStorePassword
+  val hasAlias = hasReleaseKeyAlias
+  val hasKeyPass = hasReleaseKeyPassword
+  doFirst {
+    val missing = buildList {
+      if (!ksFile.exists() || ksFile.length() == 0L) add("RELEASE_KEYSTORE_BASE64 / RELEASE_KEYSTORE_PATH")
+      if (!hasStorePass) add("RELEASE_KEYSTORE_PASSWORD")
+      if (!hasAlias) add("RELEASE_KEY_ALIAS")
+      if (!hasKeyPass) add("RELEASE_KEY_PASSWORD")
+    }
+    if (missing.isNotEmpty()) {
+      throw GradleException(
+        "Release signing credentials/keystore missing: ${missing.joinToString(", ")}. " +
+          "Provide all 4 GitHub Actions secrets to build a signed Release APK. " +
+          "Debug builds remain independent and unaffected."
       )
     }
   }
