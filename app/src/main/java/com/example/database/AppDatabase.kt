@@ -22,6 +22,8 @@ import com.example.models.CustomerEntity
 import com.example.models.CustomerGroupEntity
 import com.example.models.DebtEntity
 import com.example.models.ExpenseIncomeEntity
+import com.example.models.ImportBatchAuditEntity
+import com.example.models.ImportBatchEntity
 import com.example.models.ImportHistoryEntity
 import com.example.models.InventoryMovementEntity
 import com.example.models.InvoiceEntity
@@ -73,6 +75,8 @@ import kotlinx.coroutines.launch
         AuditLogEntity::class,
         BackupHistoryEntity::class,
         ImportHistoryEntity::class,
+        ImportBatchEntity::class,
+        ImportBatchAuditEntity::class,
         ProductEntity::class,
         InventoryMovementEntity::class,
         InvoiceEntity::class,
@@ -82,7 +86,7 @@ import kotlinx.coroutines.launch
         RecurringInvoiceEntity::class,
         SupplierEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -94,6 +98,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "smart_ledger_db"
+        const val DATABASE_VERSION = 7
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -213,6 +218,47 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE customers ADD COLUMN importBatchId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE customers ADD COLUMN isManuallyModified INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_importBatchId` ON `customers` (`importBatchId`)")
+
+                db.execSQL("ALTER TABLE debts ADD COLUMN importBatchId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE debts ADD COLUMN isManuallyModified INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_debts_importBatchId` ON `debts` (`importBatchId`)")
+
+                db.execSQL("ALTER TABLE payments ADD COLUMN importBatchId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE payments ADD COLUMN isManuallyModified INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_payments_importBatchId` ON `payments` (`importBatchId`)")
+
+                db.execSQL("ALTER TABLE opening_balances ADD COLUMN importBatchId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE opening_balances ADD COLUMN isManuallyModified INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_opening_balances_importBatchId` ON `opening_balances` (`importBatchId`)")
+
+                db.execSQL("ALTER TABLE adjustments ADD COLUMN importBatchId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE adjustments ADD COLUMN isManuallyModified INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_adjustments_importBatchId` ON `adjustments` (`importBatchId`)")
+
+                db.execSQL("ALTER TABLE transactions ADD COLUMN importBatchId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN isManuallyModified INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_importBatchId` ON `transactions` (`importBatchId`)")
+
+                db.execSQL("ALTER TABLE products ADD COLUMN importBatchId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE products ADD COLUMN isManuallyModified INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_products_importBatchId` ON `products` (`importBatchId`)")
+
+                db.execSQL("CREATE TABLE IF NOT EXISTS `import_batches` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `batchId` TEXT NOT NULL, `fileName` TEXT NOT NULL, `fileFormat` TEXT NOT NULL, `fileSha256` TEXT NOT NULL, `importedAtMillis` INTEGER NOT NULL, `operationMode` TEXT NOT NULL, `replacedBatchId` TEXT NOT NULL, `totalDetected` INTEGER NOT NULL, `insertedCount` INTEGER NOT NULL, `updatedCount` INTEGER NOT NULL, `skippedDuplicates` INTEGER NOT NULL, `invalidCount` INTEGER NOT NULL, `manualReviewCount` INTEGER NOT NULL, `replacedCount` INTEGER NOT NULL, `deletedCount` INTEGER NOT NULL, `preservedCount` INTEGER NOT NULL, `status` TEXT NOT NULL, `backupReference` TEXT NOT NULL, `notes` TEXT NOT NULL, `deletedAtMillis` INTEGER)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_import_batches_batchId` ON `import_batches` (`batchId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_batches_importedAtMillis` ON `import_batches` (`importedAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_batches_status` ON `import_batches` (`status`)")
+
+                db.execSQL("CREATE TABLE IF NOT EXISTS `import_batch_audits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `batchId` TEXT NOT NULL, `sourceFileName` TEXT NOT NULL, `operationType` TEXT NOT NULL, `timestampMillis` INTEGER NOT NULL, `insertedCount` INTEGER NOT NULL, `updatedCount` INTEGER NOT NULL, `skippedCount` INTEGER NOT NULL, `deletedCount` INTEGER NOT NULL, `preservedCount` INTEGER NOT NULL, `failedCount` INTEGER NOT NULL, `errorDetails` TEXT NOT NULL, `userConfirmed` INTEGER NOT NULL, `backupReference` TEXT NOT NULL, `details` TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_batch_audits_batchId` ON `import_batch_audits` (`batchId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_batch_audits_timestampMillis` ON `import_batch_audits` (`timestampMillis`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -225,7 +271,7 @@ abstract class AppDatabase : RoomDatabase() {
         private fun buildDatabase(appContext: Context): AppDatabase {
             lateinit var db: AppDatabase
             db = Room.databaseBuilder(appContext, AppDatabase::class.java, DATABASE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

@@ -2,11 +2,17 @@ package com.example.importexport
 
 import androidx.room.withTransaction
 import com.example.ai.AiRowCorrection
+import com.example.backup.BackupManager
 import com.example.database.AppDatabase
 import com.example.models.AuditLogEntity
+import com.example.models.BatchProtectionReport
+import com.example.models.BatchProtectionResolution
 import com.example.models.CustomerEntity
 import com.example.models.DuplicateAction
+import com.example.models.ImportBatchAuditEntity
+import com.example.models.ImportBatchEntity
 import com.example.models.ImportHistoryEntity
+import com.example.models.ImportMode
 import com.example.models.ImportPreviewResult
 import com.example.models.ImportReport
 import com.example.models.ParsedImportRow
@@ -24,6 +30,7 @@ object ImportFieldKeys {
     const val TOTAL_DEBT = "totalDebt"
     const val TOTAL_PAYMENTS = "totalPayments"
     const val AMOUNT = "amount"
+    const val CURRENCY_CODE = "currencyCode"
     const val TRANSACTION_TYPE = "transactionType"
     const val DATE = "date"
     const val DUE_DATE = "dueDate"
@@ -39,6 +46,7 @@ object ImportFieldKeys {
         TOTAL_DEBT,
         TOTAL_PAYMENTS,
         AMOUNT,
+        CURRENCY_CODE,
         TRANSACTION_TYPE,
         DATE,
         DUE_DATE,
@@ -57,7 +65,6 @@ class ImportEngine(
         val lowerCols = columns.associateBy { it.trim().lowercase() }
 
         fun pick(target: String, candidates: List<String>) {
-            // Pass 1: exact match across all candidates first
             for (cand in candidates) {
                 val exact = lowerCols[cand]
                 if (exact != null && !mapping.containsValue(exact)) {
@@ -65,7 +72,6 @@ class ImportEngine(
                     return
                 }
             }
-            // Pass 2: substring match across all candidates
             for (cand in candidates) {
                 val sub = lowerCols.entries.firstOrNull { (k, v) ->
                     k.contains(cand) && !mapping.containsValue(v)
@@ -84,6 +90,7 @@ class ImportEngine(
         pick(ImportFieldKeys.TOTAL_DEBT, listOf("total_debt", "total_debts", "debts", "debit", "إجمالي الديون", "الديون", "مدين", "عليه"))
         pick(ImportFieldKeys.TOTAL_PAYMENTS, listOf("total_payments", "payments", "paid", "credit", "إجمالي المدفوعات", "المدفوعات", "المدفوع", "دائن", "له"))
         pick(ImportFieldKeys.AMOUNT, listOf("amount", "value", "sum", "debt_amount", "paid_amount", "المبلغ", "القيمة"))
+        pick(ImportFieldKeys.CURRENCY_CODE, listOf("currency_code", "currency", "curr", "العملة", "عملة"))
         pick(ImportFieldKeys.TRANSACTION_TYPE, listOf("transaction_type", "tx_type", "type", "kind", "نوع المعاملة", "النوع", "نوع"))
         pick(ImportFieldKeys.DUE_DATE, listOf("due_date", "due_at", "payment_due", "تاريخ الاستحقاق", "الاستحقاق"))
         pick(ImportFieldKeys.DATE, listOf("date", "tx_date", "created_at", "transaction_date", "التاريخ", "تاريخ"))
@@ -101,40 +108,59 @@ class ImportEngine(
             val cleanType = fileType.trim().uppercase().ifBlank { "FILE" }
             return "$cleanType:$cleanName"
         }
+
+        fun normalizeImportCurrency(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return ""
+            val upper = trimmed.uppercase()
+            return when {
+                upper in setOf("SAR", "YER", "USD", "AED", "EGP", "EUR", "KWD", "OMR", "QAR", "BHD", "JOD", "GBP") -> upper
+                trimmed.contains("ر.س") || trimmed.contains("سعودي") || trimmed == "ريال" -> "SAR"
+                trimmed.contains("ر.ي") || trimmed.contains("يمني") -> "YER"
+                trimmed.contains("دولار") || trimmed == "$" -> "USD"
+                trimmed.contains("درهم") || trimmed.contains("د.إ") -> "AED"
+                trimmed.contains("جنيه") || trimmed.contains("ج.م") -> "EGP"
+                Regex("""^[A-Z]{3}$""").matches(upper) -> upper
+                else -> upper.take(6)
+            }
+        }
+
+        fun looksLikeReferenceIdNotAmount(raw: String): Boolean {
+            val t = Formatters.normalizeArabicDigits(raw).trim()
+            if (t.isBlank()) return false
+            if (t.startsWith("#")) return true
+            if (Regex("""^(INV|REF|TX|DOC|NO|ID)[-_#:\s]+\d+""", RegexOption.IGNORE_CASE).containsMatchIn(t)) {
+                return true
+            }
+            return false
+        }
     }
 
     private data class EffectiveImportComparisonState(
         val customers: List<CustomerEntity>,
-        val transactions: List<TransactionEntity>,
-        val reimportLinkedCustomerIds: Set<Long>
+        val transactions: List<TransactionEntity>
     )
 
     private suspend fun loadEffectiveComparisonState(
-        fileType: String,
-        fileName: String
+        targetReplaceBatchId: String? = null
     ): EffectiveImportComparisonState {
-        val sourceKey = buildSourceKey(fileType, fileName)
         val allCustomers = db.customerDao().getAllCustomersOnce()
         val allTransactions = db.accountingDao().getAllTransactionsOnce()
-        if (sourceKey.isBlank()) {
-            return EffectiveImportComparisonState(allCustomers, allTransactions, emptySet())
+        if (targetReplaceBatchId.isNullOrBlank()) {
+            return EffectiveImportComparisonState(allCustomers, allTransactions)
         }
-        val nonSourceTransactions = allTransactions.filter { it.importSourceKey != sourceKey }
-        val survivingCustomerIds = nonSourceTransactions.mapTo(mutableSetOf()) { it.customerId }
+        val nonTargetTransactions = allTransactions.filter { it.importBatchId != targetReplaceBatchId }
+        val survivingCustomerIds = nonTargetTransactions.mapTo(mutableSetOf()) { it.customerId }
         db.operationsDao().getAllInvoicesOnce().mapNotNullTo(survivingCustomerIds) { it.customerId }
         db.operationsDao().getAllVouchersOnce().mapNotNullTo(survivingCustomerIds) { it.customerId }
+        db.operationsDao().getAllTransfersOnce().mapNotNullTo(survivingCustomerIds) { it.linkedCustomerId }
 
         val effectiveCustomers = allCustomers.filter { c ->
-            c.importSourceKey != sourceKey || c.id in survivingCustomerIds
-        }
-        val reimportLinkedIds = buildSet {
-            allCustomers.filterTo(mutableListOf()) { it.importSourceKey == sourceKey }.forEach { add(it.id) }
-            allTransactions.filter { it.importSourceKey == sourceKey }.forEach { add(it.customerId) }
+            c.importBatchId != targetReplaceBatchId || c.isManuallyModified || c.id in survivingCustomerIds
         }
         return EffectiveImportComparisonState(
             customers = effectiveCustomers,
-            transactions = nonSourceTransactions,
-            reimportLinkedCustomerIds = reimportLinkedIds
+            transactions = nonTargetTransactions
         )
     }
 
@@ -146,11 +172,18 @@ class ImportEngine(
         columns: List<String>,
         rawRows: List<Map<String, String>>,
         columnMapping: Map<String, String>,
-        rawExtractedText: String = ""
+        rawExtractedText: String = "",
+        sourceFileSha256: String = "",
+        targetReplaceBatchId: String? = null
     ): ImportPreviewResult {
-        val comp = loadEffectiveComparisonState(fileType, fileName)
+        val comp = loadEffectiveComparisonState(targetReplaceBatchId)
         val existingCustomers = comp.customers
         val existingTransactions = comp.transactions
+        val needsManualReview = fileType.equals("PDF", ignoreCase = true) ||
+            fileType.equals("OCR", ignoreCase = true)
+
+        val seenInBatchRefs = mutableSetOf<String>()
+        val seenInBatchTxKeys = mutableSetOf<String>()
 
         val parsed = rawRows.mapIndexed { idx, row ->
             fun col(fieldKey: String): String {
@@ -169,6 +202,7 @@ class ImportEngine(
             val debtStr = col(ImportFieldKeys.TOTAL_DEBT)
             val payStr = col(ImportFieldKeys.TOTAL_PAYMENTS)
             val amountStr = col(ImportFieldKeys.AMOUNT)
+            val currRaw = col(ImportFieldKeys.CURRENCY_CODE)
             val txTypeRaw = col(ImportFieldKeys.TRANSACTION_TYPE)
             val dateStr = col(ImportFieldKeys.DATE)
             val dueDateStr = col(ImportFieldKeys.DUE_DATE)
@@ -181,6 +215,10 @@ class ImportEngine(
 
             fun parseNum(s: String, label: String): Double {
                 if (s.isBlank()) return 0.0
+                if (looksLikeReferenceIdNotAmount(s)) {
+                    errors.add("Reference ID '$s' cannot be imported as $label")
+                    return 0.0
+                }
                 return Formatters.parseAmount(s) ?: run {
                     errors.add("Invalid $label: '$s'")
                     0.0
@@ -191,6 +229,7 @@ class ImportEngine(
             val totalDebtVal = parseNum(debtStr, "total debt")
             val totalPayVal = parseNum(payStr, "total payments")
             val amountVal = parseNum(amountStr, "amount")
+            val normalizedCurr = normalizeImportCurrency(currRaw)
 
             val parsedDate = if (dateStr.isBlank()) null else {
                 Formatters.parseFlexibleDate(dateStr) ?: run {
@@ -203,6 +242,18 @@ class ImportEngine(
                     errors.add("Invalid due date: '$dueDateStr'")
                     null
                 }
+            }
+
+            val refLower = ref.trim().lowercase()
+            val txBatchKey = if (amountVal > 0.0 && parsedDate != null && name.isNotBlank()) {
+                "${name.trim().lowercase()}|${cleanPhone}|${"%.2f".format(amountVal)}|${parsedDate / 86_400_000L}"
+            } else ""
+            val inBatchDupReason = when {
+                refLower.isNotBlank() && !seenInBatchRefs.add(refLower) ->
+                    "Duplicate reference inside same file (#$ref)"
+                txBatchKey.isNotBlank() && !seenInBatchTxKeys.add(txBatchKey) ->
+                    "Duplicate transaction inside same file (${name.trim()})"
+                else -> ""
             }
 
             evaluateDuplicateAndBuildRow(
@@ -223,7 +274,9 @@ class ImportEngine(
                 errors = errors,
                 existingCustomers = existingCustomers,
                 existingTransactions = existingTransactions,
-                reimportLinkedCustomerIds = comp.reimportLinkedCustomerIds
+                currencyCode = normalizedCurr,
+                requiresManualReview = needsManualReview,
+                inBatchDupReason = inBatchDupReason
             )
         }
 
@@ -240,7 +293,43 @@ class ImportEngine(
             invalidCount = parsed.count { !it.isValid },
             duplicateCount = parsed.count { it.duplicateReason.isNotBlank() && !it.isTransactionOnlyForExisting },
             aiCorrectedCount = 0,
-            rawExtractedText = rawExtractedText
+            rawExtractedText = rawExtractedText,
+            sourceFileSha256 = sourceFileSha256,
+            manualReviewCount = parsed.count { it.requiresManualReview && !it.isManuallyEditedInPreview }
+        )
+    }
+
+    fun updatePreviewRow(preview: ImportPreviewResult, editedRow: ParsedImportRow): ImportPreviewResult {
+        val cleanPhone = Formatters.normalizePhone(editedRow.phone).ifBlank { editedRow.phone.trim() }
+        val cleanCurr = normalizeImportCurrency(editedRow.currencyCode)
+        val errors = mutableListOf<String>()
+        if (editedRow.customerName.trim().isBlank()) errors.add("Missing customer name")
+        if (editedRow.amount < 0.0 || editedRow.totalDebt < 0.0 || editedRow.totalPayments < 0.0) {
+            errors.add("Financial amounts cannot be negative")
+        }
+        val finalized = editedRow.copy(
+            customerName = editedRow.customerName.trim(),
+            phone = cleanPhone,
+            currencyCode = cleanCurr,
+            isValid = errors.isEmpty(),
+            validationError = errors.joinToString("; "),
+            isManuallyEditedInPreview = true
+        )
+        val updatedRows = preview.parsedRows.map { if (it.rowIndex == finalized.rowIndex) finalized else it }
+        return preview.copy(
+            parsedRows = updatedRows,
+            validCount = updatedRows.count { it.isValid },
+            invalidCount = updatedRows.count { !it.isValid },
+            duplicateCount = updatedRows.count { it.duplicateReason.isNotBlank() && !it.isTransactionOnlyForExisting },
+            manualReviewCount = updatedRows.count { it.requiresManualReview && !it.isManuallyEditedInPreview }
+        )
+    }
+
+    fun markAllPreviewRowsReviewed(preview: ImportPreviewResult): ImportPreviewResult {
+        val updatedRows = preview.parsedRows.map { it.copy(isManuallyEditedInPreview = true) }
+        return preview.copy(
+            parsedRows = updatedRows,
+            manualReviewCount = 0
         )
     }
 
@@ -249,7 +338,7 @@ class ImportEngine(
      * and common formatting glitches without overwriting valid parsed fields.
      */
     suspend fun applyLocalErrorCleanup(preview: ImportPreviewResult): ImportPreviewResult {
-        val comp = loadEffectiveComparisonState(preview.fileType, preview.fileName)
+        val comp = loadEffectiveComparisonState()
         val existingCustomers = comp.customers
         val existingTransactions = comp.transactions
         val phonePattern = Regex("""(\+?\d[\d\-\s]{6,15}\d)""")
@@ -262,7 +351,6 @@ class ImportEngine(
             var fixed = false
             val notesApplied = mutableListOf<String>()
 
-            // 1. Extract embedded phone from customerName if phone missing or malformed
             val normName = Formatters.normalizeArabicDigits(newName)
             val embeddedPhone = phonePattern.find(normName)?.value
             if (embeddedPhone != null && (!Formatters.isValidPhone(newPhone))) {
@@ -272,7 +360,6 @@ class ImportEngine(
                 notesApplied.add("Separated merged phone from name")
             }
 
-            // 2. If name is missing, look across raw row cells for any plausible non-numeric text
             if (newName.isBlank() && rawRow.isNotEmpty()) {
                 val fallbackName = rawRow.values
                     .map { it.trim() }
@@ -286,7 +373,6 @@ class ImportEngine(
                 }
             }
 
-            // 3. If amount was invalid because of currency text/noise, try finding any valid numeric cell if error mentions amount
             if (!row.isValid && row.validationError.contains("Invalid amount", ignoreCase = true) && rawRow.isNotEmpty()) {
                 val mappedCol = preview.columnMapping[ImportFieldKeys.AMOUNT]
                 val rawAmt = mappedCol?.let { rawRow[it] }.orEmpty()
@@ -304,7 +390,6 @@ class ImportEngine(
             } else {
                 val errors = mutableListOf<String>()
                 if (newName.isBlank()) errors.add("Missing customer name")
-                // Keep non-numeric errors that weren't resolved
                 if (!fixed && !row.isValid) {
                     return@mapIndexed row
                 }
@@ -326,9 +411,11 @@ class ImportEngine(
                     errors = errors,
                     existingCustomers = existingCustomers,
                     existingTransactions = existingTransactions,
-                    reimportLinkedCustomerIds = comp.reimportLinkedCustomerIds,
                     aiFixed = fixed,
-                    aiFixNote = notesApplied.joinToString("; ")
+                    aiFixNote = notesApplied.joinToString("; "),
+                    currencyCode = row.currencyCode,
+                    requiresManualReview = row.requiresManualReview,
+                    isManuallyEditedInPreview = row.isManuallyEditedInPreview
                 )
             }
         }
@@ -338,7 +425,8 @@ class ImportEngine(
             validCount = cleaned.count { it.isValid },
             invalidCount = cleaned.count { !it.isValid },
             duplicateCount = cleaned.count { it.duplicateReason.isNotBlank() && !it.isTransactionOnlyForExisting },
-            aiCorrectedCount = cleaned.count { it.aiFixed }
+            aiCorrectedCount = cleaned.count { it.aiFixed },
+            manualReviewCount = cleaned.count { it.requiresManualReview && !it.isManuallyEditedInPreview }
         )
     }
 
@@ -347,7 +435,7 @@ class ImportEngine(
         corrections: List<AiRowCorrection>
     ): ImportPreviewResult {
         if (corrections.isEmpty()) return preview
-        val comp = loadEffectiveComparisonState(preview.fileType, preview.fileName)
+        val comp = loadEffectiveComparisonState()
         val existingCustomers = comp.customers
         val existingTransactions = comp.transactions
         val byIndex = corrections.associateBy { it.rowIndex }
@@ -387,9 +475,11 @@ class ImportEngine(
                 errors = errors,
                 existingCustomers = existingCustomers,
                 existingTransactions = existingTransactions,
-                reimportLinkedCustomerIds = comp.reimportLinkedCustomerIds,
                 aiFixed = true,
-                aiFixNote = corr.fixNote.ifBlank { "AI repaired record" }
+                aiFixNote = corr.fixNote.ifBlank { "AI repaired record" },
+                currencyCode = row.currencyCode,
+                requiresManualReview = row.requiresManualReview,
+                isManuallyEditedInPreview = row.isManuallyEditedInPreview
             )
         }
 
@@ -398,7 +488,8 @@ class ImportEngine(
             validCount = updated.count { it.isValid },
             invalidCount = updated.count { !it.isValid },
             duplicateCount = updated.count { it.duplicateReason.isNotBlank() && !it.isTransactionOnlyForExisting },
-            aiCorrectedCount = updated.count { it.aiFixed }
+            aiCorrectedCount = updated.count { it.aiFixed },
+            manualReviewCount = updated.count { it.requiresManualReview && !it.isManuallyEditedInPreview }
         )
     }
 
@@ -420,9 +511,12 @@ class ImportEngine(
         errors: List<String>,
         existingCustomers: List<CustomerEntity>,
         existingTransactions: List<TransactionEntity>,
-        reimportLinkedCustomerIds: Set<Long> = emptySet(),
         aiFixed: Boolean = false,
-        aiFixNote: String = ""
+        aiFixNote: String = "",
+        currencyCode: String = "",
+        requiresManualReview: Boolean = false,
+        isManuallyEditedInPreview: Boolean = false,
+        inBatchDupReason: String = ""
     ): ParsedImportRow {
         val cleanPhone = Formatters.normalizePhone(phone)
         val dupCustomer = existingCustomers.firstOrNull { existing ->
@@ -441,20 +535,19 @@ class ImportEngine(
                     kotlin.math.abs(it.dateMillis - dateMillis) < 86_400_000L
             }
 
-        val isReimportLinked = dupCustomer != null && dupCustomer.id in reimportLinkedCustomerIds
-        val isTxOnlyForExisting = dupCustomer != null && amount > 0.0 && !dupRef && !dupTx
+        val isTxOnlyForExisting = dupCustomer != null && amount > 0.0 && !dupRef && !dupTx && inBatchDupReason.isBlank()
 
         val dupReason = when {
+            inBatchDupReason.isNotBlank() -> inBatchDupReason
             dupRef -> "Duplicate reference #$referenceNumber"
             dupTx -> "Similar amount & date transaction (${dupCustomer?.fullName})"
-            isReimportLinked -> "Re-import matching preserved customer (${dupCustomer?.fullName})"
             isTxOnlyForExisting -> "Append transaction to existing customer (${dupCustomer?.fullName})"
             dupCustomer != null -> "Existing customer (${dupCustomer.fullName})"
             else -> ""
         }
 
         val defaultAction = when {
-            isReimportLinked -> DuplicateAction.UPDATE_EXISTING
+            inBatchDupReason.isNotBlank() -> DuplicateAction.SKIP
             isTxOnlyForExisting -> DuplicateAction.UPDATE_EXISTING
             dupReason.isNotBlank() -> DuplicateAction.SKIP
             else -> DuplicateAction.IMPORT_NEW
@@ -482,80 +575,150 @@ class ImportEngine(
             isTransactionOnlyForExisting = isTxOnlyForExisting,
             aiFixed = aiFixed,
             aiFixNote = aiFixNote,
-            chosenAction = defaultAction
+            chosenAction = defaultAction,
+            currencyCode = currencyCode,
+            requiresManualReview = requiresManualReview,
+            isManuallyEditedInPreview = isManuallyEditedInPreview
         )
+    }
+
+    suspend fun analyzeTargetBatchForReplace(targetBatchId: String): BatchProtectionReport {
+        val engine = ImportBatchProtectionEngine(db, repository)
+        return engine.analyzeBatchProtection(targetBatchId, operationType = "REPLACE")
     }
 
     suspend fun executeImport(
         preview: ImportPreviewResult,
         defaultCurrencyCode: String,
         defaultDuplicateAction: DuplicateAction? = null,
-        postMergeValidator: (() -> Unit)? = null
+        postMergeValidator: (() -> Unit)? = null,
+        importMode: ImportMode = ImportMode.ADD_NEW,
+        targetReplaceBatchId: String? = null,
+        conflictResolution: BatchProtectionResolution = BatchProtectionResolution.KEEP_PROTECTED_REPLACE_REST,
+        backupManager: BackupManager? = null,
+        protectionEngine: ImportBatchProtectionEngine? = null,
+        userConfirmedBatchAction: Boolean = true
     ): ImportReport {
+        val newBatchId = "BATCH-${System.currentTimeMillis()}-${(1000..9999).random()}"
+        val operationType = if (importMode == ImportMode.REPLACE_BATCH) "REPLACE" else "ADD"
+        val manualReviewRows = preview.parsedRows.count { it.requiresManualReview }
         var importedCustomers = 0
         var updatedCustomers = 0
         var importedTransactions = 0
         var skippedDuplicates = 0
+        var replacedCount = 0
+        var deletedCount = 0
+        var preservedCount = 0
+        var protectedConflictsCount = 0
         val errors = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
+
+        if (importMode == ImportMode.REPLACE_BATCH && targetReplaceBatchId.isNullOrBlank()) {
+            val msg = "Replace mode requires selecting a target previous import batch."
+            return ImportReport(
+                fileName = preview.fileName,
+                fileType = preview.fileType,
+                totalRows = preview.parsedRows.size,
+                importedCustomers = 0,
+                updatedCustomers = 0,
+                importedTransactions = 0,
+                skippedDuplicates = 0,
+                invalidRows = preview.parsedRows.size,
+                errors = listOf(msg),
+                success = false,
+                batchId = newBatchId,
+                operationType = operationType
+            )
+        }
+
+        if (importMode == ImportMode.REPLACE_BATCH &&
+            (!userConfirmedBatchAction || conflictResolution == BatchProtectionResolution.CANCEL)
+        ) {
+            val msg = "Batch replacement cancelled or awaiting user confirmation."
+            return ImportReport(
+                fileName = preview.fileName,
+                fileType = preview.fileType,
+                totalRows = preview.parsedRows.size,
+                importedCustomers = 0,
+                updatedCustomers = 0,
+                importedTransactions = 0,
+                skippedDuplicates = 0,
+                invalidRows = 0,
+                errors = listOf(msg),
+                success = false,
+                batchId = newBatchId,
+                operationType = operationType,
+                replacedBatchId = targetReplaceBatchId.orEmpty()
+            )
+        }
+
+        // Mandatory pre-operation verified backup whenever BackupManager is supplied
+        var backupRef = ""
+        if (backupManager != null) {
+            val backupRes = backupManager.createAndVerifyPreOperationBackup("imp_${operationType.lowercase()}")
+            if (backupRes.isFailure) {
+                val errMsg = "Aborted import: mandatory pre-operation backup failed verification (${backupRes.exceptionOrNull()?.message})."
+                db.systemDao().insertImportBatchAudit(
+                    ImportBatchAuditEntity(
+                        batchId = newBatchId,
+                        sourceFileName = preview.fileName,
+                        operationType = operationType,
+                        failedCount = preview.parsedRows.size,
+                        errorDetails = errMsg,
+                        userConfirmed = userConfirmedBatchAction,
+                        backupReference = "",
+                        details = "Aborted before DB write because backup verification failed"
+                    )
+                )
+                return ImportReport(
+                    fileName = preview.fileName,
+                    fileType = preview.fileType,
+                    totalRows = preview.parsedRows.size,
+                    importedCustomers = 0,
+                    updatedCustomers = 0,
+                    importedTransactions = 0,
+                    skippedDuplicates = 0,
+                    invalidRows = preview.parsedRows.size,
+                    errors = listOf(errMsg),
+                    success = false,
+                    batchId = newBatchId,
+                    operationType = operationType,
+                    replacedBatchId = targetReplaceBatchId.orEmpty()
+                )
+            }
+            backupRef = backupRes.getOrThrow().fileName
+        }
 
         try {
             db.withTransaction {
                 val customerDao = db.customerDao()
                 val accountingDao = db.accountingDao()
-                val opsDao = db.operationsDao()
                 val sourceKey = buildSourceKey(preview.fileType, preview.fileName)
-                val previouslyLinkedCustomerIds = mutableSetOf<Long>()
-                var replacedPriorEntries = 0
 
-                if (sourceKey.isNotBlank() && preview.parsedRows.any { it.isValid }) {
-                    customerDao.getCustomersByImportSource(sourceKey).forEach {
-                        previouslyLinkedCustomerIds.add(it.id)
-                    }
-                    accountingDao.getCustomerIdsWithTransactionsByImportSource(sourceKey).forEach {
-                        previouslyLinkedCustomerIds.add(it)
-                    }
-                    accountingDao.getCustomerIdsWithDebtsByImportSource(sourceKey).forEach {
-                        previouslyLinkedCustomerIds.add(it)
-                    }
-                    accountingDao.getCustomerIdsWithPaymentsByImportSource(sourceKey).forEach {
-                        previouslyLinkedCustomerIds.add(it)
-                    }
-                    accountingDao.getCustomerIdsWithOpeningBalancesByImportSource(sourceKey).forEach {
-                        previouslyLinkedCustomerIds.add(it)
-                    }
-                    accountingDao.getCustomerIdsWithAdjustmentsByImportSource(sourceKey).forEach {
-                        previouslyLinkedCustomerIds.add(it)
-                    }
-
-                    replacedPriorEntries += accountingDao.deleteTransactionsByImportSource(sourceKey)
-                    accountingDao.deleteDebtsByImportSource(sourceKey)
-                    accountingDao.deletePaymentsByImportSource(sourceKey)
-                    accountingDao.deleteOpeningBalancesByImportSource(sourceKey)
-                    accountingDao.deleteAdjustmentsByImportSource(sourceKey)
-
-                    for (cust in customerDao.getCustomersByImportSource(sourceKey)) {
-                        val remainingRefs =
-                            accountingDao.countTransactionsForCustomer(cust.id) +
-                                accountingDao.countDebtsForCustomer(cust.id) +
-                                accountingDao.countPaymentsForCustomer(cust.id) +
-                                accountingDao.countOpeningBalancesForCustomer(cust.id) +
-                                accountingDao.countAdjustmentsForCustomer(cust.id) +
-                                opsDao.countInvoicesForCustomer(cust.id) +
-                                opsDao.countVouchersForCustomer(cust.id)
-                        if (remainingRefs == 0) {
-                            customerDao.deleteCustomerById(cust.id)
-                        }
-                    }
-
-                    for (affectedId in previouslyLinkedCustomerIds) {
-                        if (customerDao.getCustomerById(affectedId) != null) {
-                            repository.recalculateCustomerRunningBalancesInternal(affectedId)
-                        }
+                // Explicit Mode 2: Delete/replace ONLY the selected prior batch safely inside same transaction
+                if (importMode == ImportMode.REPLACE_BATCH &&
+                    !targetReplaceBatchId.isNullOrBlank() &&
+                    preview.parsedRows.any { it.isValid }
+                ) {
+                    val protector = protectionEngine ?: ImportBatchProtectionEngine(db, repository)
+                    val cleanup = protector.executeProtectedBatchCleanupInTx(
+                        batchId = targetReplaceBatchId,
+                        resolution = conflictResolution,
+                        newBatchStatus = "REPLACED"
+                    )
+                    deletedCount = cleanup.deletedCustomers + cleanup.deletedTransactions + cleanup.deletedProducts
+                    replacedCount = deletedCount
+                    preservedCount = cleanup.preservedRecords
+                    protectedConflictsCount = cleanup.conflictsDetected
+                    if (preservedCount > 0) {
+                        warnings.add("Preserved $preservedCount manually modified or shared record(s) from replaced batch $targetReplaceBatchId.")
                     }
                 }
 
                 val sessionCustomers = mutableMapOf<String, Long>()
                 val touchedExistingCustomerIds = mutableSetOf<Long>()
+                val seenInTxRefs = mutableSetOf<String>()
+                val seenInTxKeys = mutableSetOf<String>()
 
                 for (row in preview.parsedRows) {
                     if (!row.isValid) {
@@ -563,39 +726,58 @@ class ImportEngine(
                         continue
                     }
 
-                    val existingTarget = row.duplicateOfCustomerId?.let { customerDao.getCustomerById(it) }
+                    // Enforce in-batch deduplication against previously inserted rows in this same run
+                    val refLower = row.referenceNumber.trim().lowercase()
+                    val rowKey = if (row.amount > 0.0 && row.dateMillis != null) {
+                        "${row.customerName.trim().lowercase()}|${row.phone}|${"%.2f".format(row.amount)}|${row.dateMillis / 86_400_000L}"
+                    } else ""
+                    if (refLower.isNotBlank() && !seenInTxRefs.add(refLower)) {
+                        skippedDuplicates++
+                        continue
+                    }
+                    if (rowKey.isNotBlank() && !seenInTxKeys.add(rowKey)) {
+                        skippedDuplicates++
+                        continue
+                    }
+
+                    // Re-check DB customer dynamically so ADD_NEW works safely even if prior batch/session inserted customer
+                    val resolvedExisting = row.duplicateOfCustomerId?.let { customerDao.getCustomerById(it) }
+                        ?: row.phone.takeIf { it.isNotBlank() && it != "0000000" }?.let { customerDao.findByPhone(it) }
+                        ?: customerDao.findByExactName(row.customerName.trim())
+
                     val action = when {
-                        existingTarget == null -> DuplicateAction.IMPORT_NEW
-                        row.duplicateOfCustomerId in previouslyLinkedCustomerIds ->
-                            if (defaultDuplicateAction == DuplicateAction.IMPORT_NEW) DuplicateAction.IMPORT_NEW else DuplicateAction.UPDATE_EXISTING
+                        resolvedExisting == null -> DuplicateAction.IMPORT_NEW
                         row.isTransactionOnlyForExisting ->
                             if (defaultDuplicateAction == DuplicateAction.IMPORT_NEW) DuplicateAction.IMPORT_NEW else DuplicateAction.UPDATE_EXISTING
+                        row.duplicateReason.startsWith("Duplicate reference inside same file") ||
+                            row.duplicateReason.startsWith("Duplicate transaction inside same file") ->
+                            DuplicateAction.SKIP
                         row.duplicateReason.isNotBlank() ->
                             defaultDuplicateAction ?: row.chosenAction
                         else -> DuplicateAction.IMPORT_NEW
                     }
 
-                    if (existingTarget != null && action == DuplicateAction.SKIP) {
+                    if (resolvedExisting != null && action == DuplicateAction.SKIP) {
                         skippedDuplicates++
                         continue
                     }
 
                     val key = "${row.customerName.trim().lowercase()}|${row.phone}"
                     val customerId: Long = when {
-                        existingTarget != null && action == DuplicateAction.UPDATE_EXISTING -> {
-                            if (!row.isTransactionOnlyForExisting) {
+                        resolvedExisting != null && action == DuplicateAction.UPDATE_EXISTING -> {
+                            if (!row.isTransactionOnlyForExisting && !resolvedExisting.isManuallyModified) {
                                 customerDao.updateCustomer(
-                                    existingTarget.copy(
-                                        phone = row.phone.ifBlank { existingTarget.phone },
-                                        notes = row.notes.ifBlank { existingTarget.notes },
-                                        dueDateMillis = row.dueDateMillis ?: existingTarget.dueDateMillis,
+                                    resolvedExisting.copy(
+                                        phone = row.phone.ifBlank { resolvedExisting.phone },
+                                        notes = row.notes.ifBlank { resolvedExisting.notes },
+                                        dueDateMillis = row.dueDateMillis ?: resolvedExisting.dueDateMillis,
                                         updatedAtMillis = System.currentTimeMillis()
                                     )
                                 )
                                 updatedCustomers++
                             }
-                            touchedExistingCustomerIds.add(existingTarget.id)
-                            existingTarget.id
+                            touchedExistingCustomerIds.add(resolvedExisting.id)
+                            resolvedExisting.id
                         }
                         sessionCustomers.containsKey(key) -> sessionCustomers.getValue(key)
                         else -> {
@@ -609,7 +791,8 @@ class ImportEngine(
                                     dueDateMillis = row.dueDateMillis,
                                     createdAtMillis = now,
                                     updatedAtMillis = now,
-                                    importSourceKey = sourceKey
+                                    importSourceKey = sourceKey,
+                                    importBatchId = newBatchId
                                 )
                             )
                             val inserted = customerDao.getCustomerById(newId)
@@ -628,9 +811,21 @@ class ImportEngine(
                         }
                     }
 
-                    val txDate = row.dateMillis ?: System.currentTimeMillis()
+                    // Check existing ref in DB before adding transaction to prevent silent duplication
+                    if (refLower.isNotBlank()) {
+                        val refExists = accountingDao.getTransactionsByCustomerAndRef(customerId, row.referenceNumber.trim()).isNotEmpty()
+                        if (refExists) {
+                            skippedDuplicates++
+                            continue
+                        }
+                    }
 
-                    // Case 1: Single transaction row (Amount + Type)
+                    val txDate = row.dateMillis ?: System.currentTimeMillis()
+                    // Preserve original row currency without silent FX conversion
+                    val rowCurrency = row.currencyCode.trim().uppercase()
+                        .takeIf { Regex("""^[A-Z]{3}$""").matches(it) }
+                        ?: defaultCurrencyCode
+
                     if (row.amount > 0.0) {
                         val tLower = row.transactionType.lowercase()
                         val isPayment = tLower.contains("pay") || tLower.contains("credit") ||
@@ -643,11 +838,12 @@ class ImportEngine(
                                 paymentMethod = PaymentMethod.CASH.name,
                                 referenceNumber = row.referenceNumber,
                                 notes = row.notes,
-                                currencyCode = defaultCurrencyCode,
+                                currencyCode = rowCurrency,
                                 accountId = null,
                                 transferId = null,
                                 txType = TransactionType.PAYMENT,
-                                importSourceKey = sourceKey
+                                importSourceKey = sourceKey,
+                                importBatchId = newBatchId
                             )
                         } else {
                             repository.insertDebtInternal(
@@ -657,16 +853,16 @@ class ImportEngine(
                                 dueDateMillis = row.dueDateMillis,
                                 description = row.description.ifBlank { "Imported Debt" },
                                 notes = row.notes,
-                                currencyCode = defaultCurrencyCode,
+                                currencyCode = rowCurrency,
                                 accountId = null,
                                 referenceNumber = row.referenceNumber,
                                 invoiceId = null,
-                                importSourceKey = sourceKey
+                                importSourceKey = sourceKey,
+                                importBatchId = newBatchId
                             )
                         }
                         importedTransactions++
                     } else {
-                        // Case 2: Aggregate balances — import cleanly as documented Opening Balance / totals without inventing fake history
                         val netOpening = when {
                             row.openingBalance != 0.0 -> row.openingBalance
                             row.totalDebt > 0.0 || row.totalPayments > 0.0 -> row.totalDebt - row.totalPayments
@@ -681,11 +877,12 @@ class ImportEngine(
                                     dueDateMillis = row.dueDateMillis,
                                     description = row.description.ifBlank { "Imported Total Debt" },
                                     notes = row.notes,
-                                    currencyCode = defaultCurrencyCode,
+                                    currencyCode = rowCurrency,
                                     accountId = null,
                                     referenceNumber = row.referenceNumber,
                                     invoiceId = null,
-                                    importSourceKey = sourceKey
+                                    importSourceKey = sourceKey,
+                                    importBatchId = newBatchId
                                 )
                                 importedTransactions++
                             }
@@ -697,11 +894,12 @@ class ImportEngine(
                                     paymentMethod = PaymentMethod.CASH.name,
                                     referenceNumber = row.referenceNumber,
                                     notes = row.notes.ifBlank { "Imported Total Payments" },
-                                    currencyCode = defaultCurrencyCode,
+                                    currencyCode = rowCurrency,
                                     accountId = null,
                                     transferId = null,
                                     txType = TransactionType.PAYMENT,
-                                    importSourceKey = sourceKey
+                                    importSourceKey = sourceKey,
+                                    importBatchId = newBatchId
                                 )
                                 importedTransactions++
                             }
@@ -709,11 +907,12 @@ class ImportEngine(
                             repository.insertOpeningBalanceInternal(
                                 customerId = customerId,
                                 amount = netOpening,
-                                currencyCode = defaultCurrencyCode,
+                                currencyCode = rowCurrency,
                                 dateMillis = txDate,
                                 sourceDescription = row.description.ifBlank { "Imported Opening Balance (${preview.fileName})" },
                                 notes = row.notes,
-                                importSourceKey = sourceKey
+                                importSourceKey = sourceKey,
+                                importBatchId = newBatchId
                             )
                             importedTransactions++
                         } else if (netOpening < 0.0) {
@@ -721,11 +920,12 @@ class ImportEngine(
                                 customerId = customerId,
                                 amount = -netOpening,
                                 isDebit = false,
-                                currencyCode = defaultCurrencyCode,
+                                currencyCode = rowCurrency,
                                 dateMillis = txDate,
                                 reason = "Imported Credit Opening Balance (${preview.fileName})",
                                 notes = row.notes,
-                                importSourceKey = sourceKey
+                                importSourceKey = sourceKey,
+                                importBatchId = newBatchId
                             )
                             importedTransactions++
                         }
@@ -736,13 +936,58 @@ class ImportEngine(
                     repository.recalculateCustomerRunningBalancesInternal(cid)
                 }
 
+                db.systemDao().insertImportBatch(
+                    ImportBatchEntity(
+                        batchId = newBatchId,
+                        fileName = preview.fileName,
+                        fileFormat = preview.fileType,
+                        fileSha256 = preview.sourceFileSha256,
+                        operationMode = importMode.name,
+                        replacedBatchId = targetReplaceBatchId.orEmpty(),
+                        totalDetected = preview.parsedRows.size,
+                        insertedCount = importedCustomers + importedTransactions,
+                        updatedCount = updatedCustomers,
+                        skippedDuplicates = skippedDuplicates,
+                        invalidCount = errors.size,
+                        manualReviewCount = manualReviewRows,
+                        replacedCount = replacedCount,
+                        deletedCount = deletedCount,
+                        preservedCount = preservedCount,
+                        status = "ACTIVE",
+                        backupReference = backupRef
+                    )
+                )
+
+                db.systemDao().insertImportBatchAudit(
+                    ImportBatchAuditEntity(
+                        batchId = newBatchId,
+                        sourceFileName = preview.fileName,
+                        operationType = operationType,
+                        insertedCount = importedCustomers + importedTransactions,
+                        updatedCount = updatedCustomers,
+                        skippedCount = skippedDuplicates,
+                        deletedCount = deletedCount,
+                        preservedCount = preservedCount,
+                        failedCount = errors.size,
+                        errorDetails = errors.take(10).joinToString("\n"),
+                        userConfirmed = userConfirmedBatchAction,
+                        backupReference = backupRef,
+                        details = buildString {
+                            append("Mode=${importMode.name}, Format=${preview.fileType}")
+                            if (!targetReplaceBatchId.isNullOrBlank()) append(", ReplacedBatch=$targetReplaceBatchId")
+                            if (manualReviewRows > 0) append(", ManualReviewRows=$manualReviewRows")
+                        }
+                    )
+                )
+
                 accountingDao.insertAuditLog(
                     AuditLogEntity(
-                        actionType = if (replacedPriorEntries > 0) "DATA_REIMPORTED" else "DATA_IMPORTED",
+                        actionType = if (importMode == ImportMode.REPLACE_BATCH) "DATA_BATCH_REPLACED" else "DATA_IMPORTED",
                         entityType = preview.fileType,
                         summary = buildString {
-                            append("Imported ${preview.fileName}: +$importedCustomers customers, +$importedTransactions transactions")
-                            if (replacedPriorEntries > 0) append(" (replaced $replacedPriorEntries prior entries)")
+                            append("Batch $newBatchId (${preview.fileName}): +$importedCustomers customers, +$importedTransactions txs")
+                            if (deletedCount > 0) append(", replaced/deleted $deletedCount")
+                            if (preservedCount > 0) append(", preserved $preservedCount protected")
                         }
                     )
                 )
@@ -774,11 +1019,33 @@ class ImportEngine(
                 skippedDuplicates = skippedDuplicates,
                 invalidRows = errors.size,
                 errors = errors,
-                success = true
+                success = true,
+                batchId = newBatchId,
+                operationType = operationType,
+                replacedBatchId = targetReplaceBatchId.orEmpty(),
+                replacedCount = replacedCount,
+                deletedCount = deletedCount,
+                preservedCount = preservedCount,
+                manualReviewRows = manualReviewRows,
+                protectedConflictsCount = protectedConflictsCount,
+                backupReference = backupRef,
+                warnings = warnings
             )
         } catch (e: Exception) {
             val errMsg = e.message ?: "Import failed"
             errors.add(errMsg)
+            db.systemDao().insertImportBatchAudit(
+                ImportBatchAuditEntity(
+                    batchId = newBatchId,
+                    sourceFileName = preview.fileName,
+                    operationType = operationType,
+                    failedCount = preview.parsedRows.size,
+                    errorDetails = errMsg,
+                    userConfirmed = userConfirmedBatchAction,
+                    backupReference = backupRef,
+                    details = "Rolled back atomically: $errMsg"
+                )
+            )
             db.systemDao().insertImportHistory(
                 ImportHistoryEntity(
                     fileName = preview.fileName,
@@ -799,7 +1066,12 @@ class ImportEngine(
                 skippedDuplicates = 0,
                 invalidRows = errors.size,
                 errors = errors,
-                success = false
+                success = false,
+                batchId = newBatchId,
+                operationType = operationType,
+                replacedBatchId = targetReplaceBatchId.orEmpty(),
+                backupReference = backupRef,
+                warnings = warnings
             )
         }
     }

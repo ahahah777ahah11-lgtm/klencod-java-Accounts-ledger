@@ -31,7 +31,7 @@ enum class TransferCompany(val labelEn: String, val labelAr: String) {
 
 enum class TransferStatus { PENDING, CONFIRMED, REJECTED }
 
-enum class SmsMethod { INTENT_APP, DIRECT_SMS }
+enum class SmsMethod { INTENT_APP, WHATSAPP, DIRECT_SMS }
 
 enum class SmsLogStatus {
     PREPARED_OPENED_APP,
@@ -78,6 +78,73 @@ enum class CustomerFilter { ALL, OUTSTANDING, OVERDUE, SETTLED, CREDIT, ARCHIVED
 enum class CustomerSort { NAME_ASC, BALANCE_DESC, BALANCE_ASC, RECENT_DESC }
 
 enum class DuplicateAction { SKIP, UPDATE_EXISTING, IMPORT_NEW }
+
+enum class ImportMode { ADD_NEW, REPLACE_BATCH }
+
+enum class BatchProtectionResolution {
+    CANCEL,
+    KEEP_PROTECTED_REPLACE_REST,
+    DETACH_PROTECTED_KEEP_RECORDS
+}
+
+enum class ConflictReason(val labelEn: String, val labelAr: String) {
+    MANUALLY_MODIFIED("Manually modified by user", "تم تعديله يدوياً"),
+    SHARED_WITH_OTHER_BATCH("Shared with another import batch", "مشترك مع دفعة استيراد أخرى"),
+    HAS_MANUAL_TRANSACTIONS("Has manual transactions", "يحتوي على معاملات يدوية"),
+    LINKED_INVOICE("Linked to invoices", "مرتبط بفواتير"),
+    LINKED_VOUCHER("Linked to vouchers", "مرتبط بسندات"),
+    LINKED_TRANSFER("Linked to transfers", "مرتبط بحوالات")
+}
+
+@Serializable
+data class ProtectedRecordConflict(
+    val entityType: String,
+    val recordId: Long,
+    val label: String,
+    val reasons: List<ConflictReason>,
+    val details: String
+)
+
+@Serializable
+data class BatchProtectionReport(
+    val targetBatchId: String,
+    val targetFileName: String,
+    val operationType: String,
+    val totalBatchCustomers: Int,
+    val totalBatchTransactions: Int,
+    val totalBatchProducts: Int,
+    val eligibleDeleteCustomers: Int,
+    val eligibleDeleteTransactions: Int,
+    val eligibleDeleteProducts: Int,
+    val conflicts: List<ProtectedRecordConflict> = emptyList()
+) {
+    val hasProtectedRecords: Boolean get() = conflicts.isNotEmpty()
+}
+
+@Serializable
+data class VerifiedBackupReceipt(
+    val fileName: String,
+    val absolutePath: String,
+    val sha256: String,
+    val byteCount: Long,
+    val createdAtMillis: Long,
+    val customerCount: Int,
+    val transactionCount: Int,
+    val verified: Boolean
+)
+
+@Serializable
+data class BatchDeletionResult(
+    val batchId: String,
+    val success: Boolean,
+    val deletedCustomers: Int = 0,
+    val deletedTransactions: Int = 0,
+    val deletedProducts: Int = 0,
+    val preservedRecords: Int = 0,
+    val backupReference: String = "",
+    val message: String = "",
+    val protectionReport: BatchProtectionReport? = null
+)
 
 @Serializable
 data class InvoiceLineItem(
@@ -229,7 +296,10 @@ data class ParsedImportRow(
     val isTransactionOnlyForExisting: Boolean = false,
     val aiFixed: Boolean = false,
     val aiFixNote: String = "",
-    var chosenAction: DuplicateAction = DuplicateAction.SKIP
+    var chosenAction: DuplicateAction = DuplicateAction.SKIP,
+    val currencyCode: String = "",
+    val requiresManualReview: Boolean = false,
+    val isManuallyEditedInPreview: Boolean = false
 )
 
 data class ImportPreviewResult(
@@ -246,7 +316,9 @@ data class ImportPreviewResult(
     val duplicateCount: Int = 0,
     val aiCorrectedCount: Int = 0,
     val rawExtractedText: String = "",
-    val fatalError: String? = null
+    val fatalError: String? = null,
+    val sourceFileSha256: String = "",
+    val manualReviewCount: Int = 0
 )
 
 data class ImportReport(
@@ -259,12 +331,22 @@ data class ImportReport(
     val skippedDuplicates: Int,
     val invalidRows: Int,
     val errors: List<String> = emptyList(),
-    val success: Boolean = true
+    val success: Boolean = true,
+    val batchId: String = "",
+    val operationType: String = "ADD",
+    val replacedBatchId: String = "",
+    val replacedCount: Int = 0,
+    val deletedCount: Int = 0,
+    val preservedCount: Int = 0,
+    val manualReviewRows: Int = 0,
+    val protectedConflictsCount: Int = 0,
+    val backupReference: String = "",
+    val warnings: List<String> = emptyList()
 )
 
 @Serializable
 data class AppBackupPayload(
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val appId: String = "SmartLedger",
     val exportedAtMillis: Long = System.currentTimeMillis(),
     val checksum: String = "",
@@ -294,7 +376,9 @@ data class AppBackupPayload(
     val expensesIncome: List<ExpenseIncomeEntity> = emptyList(),
     val categoryBudgets: List<CategoryBudgetEntity> = emptyList(),
     val recurringInvoices: List<RecurringInvoiceEntity> = emptyList(),
-    val suppliers: List<SupplierEntity> = emptyList()
+    val suppliers: List<SupplierEntity> = emptyList(),
+    val importBatches: List<ImportBatchEntity> = emptyList(),
+    val importBatchAudits: List<ImportBatchAuditEntity> = emptyList()
 )
 
 data class BackupPreview(

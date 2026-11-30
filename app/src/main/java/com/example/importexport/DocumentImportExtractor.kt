@@ -33,7 +33,8 @@ data class DocumentExtractionResult(
     val columns: List<String>,
     val rows: List<Map<String, String>>,
     val previewBitmap: Bitmap? = null,
-    val usedOcrFallback: Boolean = false
+    val usedOcrFallback: Boolean = false,
+    val fileSha256: String = ""
 )
 
 class DocumentImportExtractor(private val context: Context) {
@@ -89,6 +90,7 @@ class DocumentImportExtractor(private val context: Context) {
                 previewBitmap = renderFirstPdfPage(tempPdf)
             }
 
+            val fileSha256 = TabularCodec.sha256Hex(tempPdf.readBytes())
             tempPdf.delete()
 
             val (cols, rows) = parseTabularFromText(finalText)
@@ -100,7 +102,8 @@ class DocumentImportExtractor(private val context: Context) {
                     columns = cols,
                     rows = rows,
                     previewBitmap = previewBitmap,
-                    usedOcrFallback = usedOcr
+                    usedOcrFallback = usedOcr,
+                    fileSha256 = fileSha256
                 )
             )
         } catch (e: Exception) {
@@ -110,6 +113,9 @@ class DocumentImportExtractor(private val context: Context) {
 
     suspend fun extractImageOcrUri(uri: Uri, fileName: String): Result<DocumentExtractionResult> {
         return try {
+            val fileSha256 = context.contentResolver.openInputStream(uri)?.use {
+                TabularCodec.sha256Hex(it.readBytes())
+            }.orEmpty()
             val bitmap = decodeScaledBitmapFromUri(uri, maxDimension = 1600)
                 ?: return Result.failure(IllegalStateException("Unable to decode selected image"))
 
@@ -123,7 +129,8 @@ class DocumentImportExtractor(private val context: Context) {
                     columns = cols,
                     rows = rows,
                     previewBitmap = bitmap,
-                    usedOcrFallback = true
+                    usedOcrFallback = true,
+                    fileSha256 = fileSha256
                 )
             )
         } catch (e: Exception) {
@@ -308,11 +315,13 @@ class DocumentImportExtractor(private val context: Context) {
             if (rows.isNotEmpty()) return headers to rows
         }
 
-        // 2. Fallback: extract phone / amount / name tokens per line
-        val heuristicHeaders = listOf("customer_name", "phone", "amount", "date", "notes")
+        // 2. Fallback: extract phone / amount / currency / reference / name tokens per line
+        val heuristicHeaders = listOf("customer_name", "phone", "amount", "currency_code", "reference_number", "date", "notes")
         val heuristicRows = mutableListOf<Map<String, String>>()
         val phoneRegex = Regex("""(\+?\d[\d\-\s]{6,15}\d)""")
         val dateRegex = Regex("""(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})""")
+        val refRegex = Regex("""\b(?:INV|REF|NO|ID|#)[-_#:]?\s*([A-Z0-9-]{3,})\b""", RegexOption.IGNORE_CASE)
+        val currencyRegex = Regex("""\b(SAR|YER|USD|AED|EGP|EUR|KWD|OMR|QAR)\b|ر\.س|ر\.ي|ريال|دولار""", RegexOption.IGNORE_CASE)
         val numRegex = Regex("""(-?\d[\d,.\u0660-\u0669]*(\.\d+)?)""")
 
         for (line in lines) {
@@ -321,6 +330,24 @@ class DocumentImportExtractor(private val context: Context) {
             var remainder = if (phoneMatch.isNotBlank()) normalizedLine.replace(phoneMatch, " ") else normalizedLine
             val dateMatch = dateRegex.find(remainder)?.value.orEmpty()
             if (dateMatch.isNotBlank()) remainder = remainder.replace(dateMatch, " ")
+
+            val refMatchFull = refRegex.find(remainder)
+            val refNumber = refMatchFull?.groupValues?.getOrNull(1).orEmpty()
+            if (refMatchFull != null) {
+                remainder = remainder.replace(refMatchFull.value, " ")
+            }
+
+            val currToken = currencyRegex.find(remainder)?.value.orEmpty()
+            val currencyCode = when {
+                currToken.contains("ر.س") || currToken.contains("ريال") -> "SAR"
+                currToken.contains("ر.ي") -> "YER"
+                currToken.contains("دولار") -> "USD"
+                currToken.isNotBlank() -> currToken.uppercase()
+                else -> ""
+            }
+            if (currToken.isNotBlank()) {
+                remainder = remainder.replace(currToken, " ")
+            }
 
             val numbers = numRegex.findAll(remainder).mapNotNull { m ->
                 val raw = m.value
@@ -341,6 +368,8 @@ class DocumentImportExtractor(private val context: Context) {
                         "customer_name" to cleanedName,
                         "phone" to Formatters.normalizePhone(phoneMatch),
                         "amount" to amountStr,
+                        "currency_code" to currencyCode,
+                        "reference_number" to refNumber,
                         "date" to dateMatch,
                         "notes" to line
                     )

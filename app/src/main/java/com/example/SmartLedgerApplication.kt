@@ -61,12 +61,17 @@ class SmartLedgerApplication : Application(), Configuration.Provider {
             documentExtractor = documentExtractor,
             ocrModule = ocrModule,
             schemaValidator = schemaValidator,
-            importEngine = importEngine
+            importEngine = importEngine,
+            backupManager = backupManager,
+            protectionEngine = com.example.importexport.ImportBatchProtectionEngine(database, repository)
         )
     }
     val aiImportAssistant: AiImportAssistant by lazy { AiImportAssistant() }
     val pdfGenerator: PdfReportGenerator by lazy { PdfReportGenerator(this) }
     val smsService: SmsManagerService by lazy { SmsManagerService(this, database.messagingDao()) }
+    val permissionManager: com.example.permissions.PermissionManager by lazy {
+        com.example.permissions.PermissionManager(this)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -74,7 +79,12 @@ class SmartLedgerApplication : Application(), Configuration.Provider {
         applicationScope.launch {
             runCatching {
                 AppDatabase.seedDefaults(database)
+                val settings = repository.getSettings()
                 val syncPrefs = syncPreferencesStore.getSnapshot()
+                com.example.workers.OverdueReminderWorker.schedulePeriodic(
+                    context = this@SmartLedgerApplication,
+                    enabled = settings.autoRemindersEnabled
+                )
                 DailyBackupSyncWorker.schedulePeriodic(
                     context = this@SmartLedgerApplication,
                     enabled = syncPrefs.autoDailyBackupEnabled,

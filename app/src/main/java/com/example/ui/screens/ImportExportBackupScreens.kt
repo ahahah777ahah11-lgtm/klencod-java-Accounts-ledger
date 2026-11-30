@@ -1,9 +1,13 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import com.example.cloud.findActivity
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
@@ -25,7 +30,9 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Hub
@@ -34,15 +41,23 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,9 +76,15 @@ import com.example.importexport.ImportFieldKeys
 import com.example.importexport.SchemaValidationReport
 import com.example.importexport.SqliteInspection
 import com.example.models.AiImportUiState
+import com.example.models.BatchDeletionResult
+import com.example.models.BatchProtectionReport
+import com.example.models.BatchProtectionResolution
 import com.example.models.DuplicateAction
+import com.example.models.ImportBatchEntity
+import com.example.models.ImportMode
 import com.example.models.ImportPreviewResult
 import com.example.models.ImportReport
+import com.example.models.ParsedImportRow
 import com.example.models.SqliteTableRole
 import com.example.ui.MainViewModel
 import com.example.ui.components.ConfirmActionDialog
@@ -86,6 +107,13 @@ fun DbImportScreen(vm: MainViewModel) {
     val report by vm.lastImportReport.collectAsStateWithLifecycle()
     val aiState by vm.aiImportState.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
+    val importBatches by vm.importBatches.collectAsStateWithLifecycle()
+    val importMode by vm.importMode.collectAsStateWithLifecycle()
+    val selectedReplaceBatchId by vm.selectedReplaceBatchId.collectAsStateWithLifecycle()
+    val pdfManualReviewConfirmed by vm.pdfManualReviewConfirmed.collectAsStateWithLifecycle()
+    val pendingConflict by vm.pendingBatchConflictReport.collectAsStateWithLifecycle()
+    val pendingDeleteBatchId by vm.pendingDeleteBatchId.collectAsStateWithLifecycle()
+    val lastDeletionResult by vm.lastBatchDeletionResult.collectAsStateWithLifecycle()
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) vm.inspectSqliteFile(uri)
@@ -94,9 +122,9 @@ fun DbImportScreen(vm: MainViewModel) {
     ImportFlowScaffold(
         title = strings.dbImport,
         subtitle = if (strings.isArabic)
-            "استيراد آمن للقراءة فقط لملفات .db و .sqlite و .sqlite3 مع فحص السلامة وتصنيف الجداول (عملاء، ديون، مدفوعات، معاملات) ومعاينة العينات والربط الذكي."
+            "استيراد آمن للقراءة فقط لملفات .db و .sqlite و .sqlite3 مع فحص السلامة وتصنيف الجداول وتتبّع الدفعات والنسخ الاحتياطي الموثق."
         else
-            "Read-only inspection of .db, .sqlite, and .sqlite3 files with PRAGMA integrity_check, automatic table role identification, column detection, and relational linking.",
+            "Read-only inspection of .db, .sqlite, and .sqlite3 files with PRAGMA integrity_check, automatic table classification, batch tracking, and verified backups.",
         primaryButtonLabel = if (strings.isArabic) "اختيار قاعدة بيانات (.db / .sqlite / .sqlite3)" else "Select SQLite (.db / .sqlite / .sqlite3)",
         onPickPrimary = {
             vm.suppressNextBackgroundLock()
@@ -108,13 +136,34 @@ fun DbImportScreen(vm: MainViewModel) {
         validation = validation?.takeIf { preview?.fileType == "SQLITE" },
         report = report?.takeIf { it.fileType == "SQLITE" },
         aiState = aiState,
+        importBatches = importBatches,
+        importMode = importMode,
+        selectedReplaceBatchId = selectedReplaceBatchId,
+        pdfManualReviewConfirmed = pdfManualReviewConfirmed,
+        pendingConflict = pendingConflict,
+        pendingDeleteBatchId = pendingDeleteBatchId,
+        lastDeletionResult = lastDeletionResult,
+        onSelectImportMode = { vm.setImportMode(it) },
+        onSelectReplaceBatchId = { vm.selectReplaceBatchId(it) },
+        onTogglePdfReviewConfirmed = { vm.setPdfManualReviewConfirmed(it) },
+        onMarkAllPdfReviewed = { vm.markAllPdfRowsReviewed() },
+        onUpdatePreviewRow = { vm.updateImportPreviewRow(it) },
+        onRequestDeleteBatch = { vm.requestDeleteImportBatch(it) },
+        onResolveConflict = { res ->
+            if (pendingDeleteBatchId != null) {
+                vm.confirmDeleteImportBatch(pendingDeleteBatchId!!, res)
+            } else {
+                vm.resolveReplaceConflictAndExecute(res)
+            }
+        },
+        onDismissConflict = { vm.dismissBatchActionDialog() },
         onSelectTable = { vm.selectSqliteTable(it) },
         onRelationalImport = { vm.importRelationalSqliteCombined() },
         onAiAutoMap = { vm.runAiAutoMapAndClassify() },
         onAiFixErrors = { vm.runAiErrorCorrection() },
         onDismissAi = { vm.dismissAiState() },
         onUpdateMapping = { field, col -> vm.updateImportMapping(field, col) },
-        onConfirmImport = { action -> vm.confirmExecuteImport(action) },
+        onConfirmImport = { action -> vm.executeImportWithProtectionCheck(action) },
         onCancel = { vm.clearImportState() }
     )
 }
@@ -122,11 +171,19 @@ fun DbImportScreen(vm: MainViewModel) {
 @Composable
 fun ExcelCsvImportScreen(vm: MainViewModel) {
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
     val preview by vm.importPreview.collectAsStateWithLifecycle()
     val validation by vm.schemaValidationReport.collectAsStateWithLifecycle()
     val report by vm.lastImportReport.collectAsStateWithLifecycle()
     val aiState by vm.aiImportState.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
+    val importBatches by vm.importBatches.collectAsStateWithLifecycle()
+    val importMode by vm.importMode.collectAsStateWithLifecycle()
+    val selectedReplaceBatchId by vm.selectedReplaceBatchId.collectAsStateWithLifecycle()
+    val pdfManualReviewConfirmed by vm.pdfManualReviewConfirmed.collectAsStateWithLifecycle()
+    val pendingConflict by vm.pendingBatchConflictReport.collectAsStateWithLifecycle()
+    val pendingDeleteBatchId by vm.pendingDeleteBatchId.collectAsStateWithLifecycle()
+    val lastDeletionResult by vm.lastBatchDeletionResult.collectAsStateWithLifecycle()
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -138,7 +195,6 @@ fun ExcelCsvImportScreen(vm: MainViewModel) {
         if (uri != null) vm.inspectPdfFile(uri)
     }
 
-    // Play-policy compliant zero-permission Photo Picker for OCR images
     val ocrPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) vm.inspectOcrImageFile(uri)
     }
@@ -150,18 +206,42 @@ fun ExcelCsvImportScreen(vm: MainViewModel) {
         }
     }
 
+    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val activity = context.findActivity()
+        val item = vm.onPermissionResult(Manifest.permission.CAMERA, granted, activity)
+        if (granted) {
+            vm.suppressNextBackgroundLock()
+            val uri = vm.createOcrCameraCaptureUri()
+            pendingCameraUri = uri
+            ocrCameraLauncher.launch(uri)
+        } else {
+            val permDenied = item?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED
+            vm.postMessage(
+                if (strings.isArabic) {
+                    if (permDenied) "صلاحية الكاميرا مرفوضة نهائياً؛ افتح الإعدادات أو اختر صورة من المعرض."
+                    else "تم رفض صلاحية الكاميرا؛ استخدم اختيار صورة من المعرض."
+                } else {
+                    if (permDenied) "Camera permanently denied; open Android Settings or select a photo from Gallery."
+                    else "Camera permission denied; use Select Image (OCR) instead."
+                }
+            )
+        }
+    }
+
     ImportFlowScaffold(
         title = strings.excelCsvImport,
         subtitle = if (strings.isArabic)
-            "استيراد متكامل لملفات CSV و XLSX و XLS و JSON و PDF (استخراج نصي + OCR) وصور الفواتير والدفاتر عبر محرك ML Kit OCR والذكاء الاصطناعي."
+            "استيراد متكامل لملفات CSV و XLSX و XLS و JSON و PDF (نصي + OCR) وصور الفواتير مع وضع الإضافة الآمنة أو استبدال دفعة محددة ومراجعة PDF يدوياً."
         else
-            "Unified import for CSV, XLSX, XLS, JSON, PDF (text + OCR), and image OCR via ML Kit Text Recognition & Gemini AI.",
+            "Unified import for CSV, XLSX, XLS, JSON, PDF (text + OCR), and image OCR with safe Add-New or Batch-Replace modes and mandatory PDF/OCR review.",
         primaryButtonLabel = if (strings.isArabic) "اختيار ملف (CSV / Excel / JSON)" else "Select Data File (CSV / XLSX / XLS / JSON)",
         onPickPrimary = {
             vm.suppressNextBackgroundLock()
             dataFilePicker.launch(
                 arrayOf(
                     "text/csv",
+                    "text/tab-separated-values",
+                    "text/plain",
                     "text/comma-separated-values",
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     "application/vnd.ms-excel",
@@ -183,10 +263,26 @@ fun ExcelCsvImportScreen(vm: MainViewModel) {
         },
         secondaryCameraLabel = if (strings.isArabic) "تصوير فاتورة بالكاميرا (OCR)" else "Capture Paper Record (Camera)",
         onPickOcrCamera = {
-            vm.suppressNextBackgroundLock()
-            val uri = vm.createOcrCameraCaptureUri()
-            pendingCameraUri = uri
-            ocrCameraLauncher.launch(uri)
+            val activity = context.findActivity()
+            val camState = vm.permissionManager.evaluatePermission(com.example.permissions.AppPermissionId.CAMERA, activity)
+            when {
+                !vm.permissionManager.hasCameraHardware() -> {
+                    vm.postMessage(if (strings.isArabic) "لا توجد كاميرا متوفرة في الجهاز" else "No camera hardware available")
+                }
+                vm.permissionManager.hasCameraPermission() -> {
+                    vm.suppressNextBackgroundLock()
+                    val uri = vm.createOcrCameraCaptureUri()
+                    pendingCameraUri = uri
+                    ocrCameraLauncher.launch(uri)
+                }
+                camState.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED -> {
+                    com.example.permissions.AndroidSettingsManager.openAppSettings(context)
+                }
+                else -> {
+                    vm.markPermissionRequested(Manifest.permission.CAMERA)
+                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                }
+            }
         },
         isBusy = isBusy,
         sqliteInspection = null,
@@ -194,13 +290,34 @@ fun ExcelCsvImportScreen(vm: MainViewModel) {
         validation = validation?.takeIf { preview?.fileType != "SQLITE" },
         report = report?.takeIf { it.fileType != "SQLITE" },
         aiState = aiState,
+        importBatches = importBatches,
+        importMode = importMode,
+        selectedReplaceBatchId = selectedReplaceBatchId,
+        pdfManualReviewConfirmed = pdfManualReviewConfirmed,
+        pendingConflict = pendingConflict,
+        pendingDeleteBatchId = pendingDeleteBatchId,
+        lastDeletionResult = lastDeletionResult,
+        onSelectImportMode = { vm.setImportMode(it) },
+        onSelectReplaceBatchId = { vm.selectReplaceBatchId(it) },
+        onTogglePdfReviewConfirmed = { vm.setPdfManualReviewConfirmed(it) },
+        onMarkAllPdfReviewed = { vm.markAllPdfRowsReviewed() },
+        onUpdatePreviewRow = { vm.updateImportPreviewRow(it) },
+        onRequestDeleteBatch = { vm.requestDeleteImportBatch(it) },
+        onResolveConflict = { res ->
+            if (pendingDeleteBatchId != null) {
+                vm.confirmDeleteImportBatch(pendingDeleteBatchId!!, res)
+            } else {
+                vm.resolveReplaceConflictAndExecute(res)
+            }
+        },
+        onDismissConflict = { vm.dismissBatchActionDialog() },
         onSelectTable = { vm.selectTabularSection(it) },
         onRelationalImport = null,
         onAiAutoMap = { vm.runAiAutoMapAndClassify() },
         onAiFixErrors = { vm.runAiErrorCorrection() },
         onDismissAi = { vm.dismissAiState() },
         onUpdateMapping = { field, col -> vm.updateImportMapping(field, col) },
-        onConfirmImport = { action -> vm.confirmExecuteImport(action) },
+        onConfirmImport = { action -> vm.executeImportWithProtectionCheck(action) },
         onCancel = { vm.clearImportState() }
     )
 }
@@ -223,6 +340,21 @@ private fun ImportFlowScaffold(
     validation: SchemaValidationReport?,
     report: ImportReport?,
     aiState: AiImportUiState,
+    importBatches: List<ImportBatchEntity>,
+    importMode: ImportMode,
+    selectedReplaceBatchId: String?,
+    pdfManualReviewConfirmed: Boolean,
+    pendingConflict: BatchProtectionReport?,
+    pendingDeleteBatchId: String?,
+    lastDeletionResult: BatchDeletionResult?,
+    onSelectImportMode: (ImportMode) -> Unit,
+    onSelectReplaceBatchId: (String?) -> Unit,
+    onTogglePdfReviewConfirmed: (Boolean) -> Unit,
+    onMarkAllPdfReviewed: () -> Unit,
+    onUpdatePreviewRow: (ParsedImportRow) -> Unit,
+    onRequestDeleteBatch: (String) -> Unit,
+    onResolveConflict: (BatchProtectionResolution) -> Unit,
+    onDismissConflict: () -> Unit,
     onSelectTable: (String) -> Unit,
     onRelationalImport: (() -> Unit)?,
     onAiAutoMap: () -> Unit,
@@ -236,6 +368,10 @@ private fun ImportFlowScaffold(
     val semantic = LocalLedgerColors.current
     var dupAction by remember { mutableStateOf(DuplicateAction.SKIP) }
     var showRawText by remember { mutableStateOf(false) }
+    var editingRow by remember { mutableStateOf<ParsedImportRow?>(null) }
+    val activeBatches = remember(importBatches) {
+        importBatches.filter { it.status == "ACTIVE" }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -279,6 +415,78 @@ private fun ImportFlowScaffold(
                         onClick = onPickOcrCamera,
                         modifier = Modifier.fillMaxWidth().testTag("pick_ocr_camera_button")
                     )
+                }
+            }
+        }
+
+        item {
+            LedgerCard(modifier = Modifier.testTag("import_mode_card")) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (strings.isArabic) "وضع الاستيراد وحماية البيانات" else "Import Mode & Data Protection",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = importMode == ImportMode.ADD_NEW,
+                            onClick = { onSelectImportMode(ImportMode.ADD_NEW) },
+                            label = { Text(strings.importModeAddNew) },
+                            modifier = Modifier.testTag("import_mode_add_new_chip")
+                        )
+                        FilterChip(
+                            selected = importMode == ImportMode.REPLACE_BATCH,
+                            onClick = { onSelectImportMode(ImportMode.REPLACE_BATCH) },
+                            label = { Text(strings.importModeReplaceBatch) },
+                            modifier = Modifier.testTag("import_mode_replace_batch_chip")
+                        )
+                    }
+                    Text(
+                        text = if (importMode == ImportMode.ADD_NEW) {
+                            if (strings.isArabic)
+                                "يحفظ جميع البيانات اليدوية ودفعات الاستيراد السابقة ويمنع التكرار."
+                            else
+                                "Safely appends & merges without deleting any manual records or previous import batches."
+                        } else {
+                            if (strings.isArabic)
+                                "يستبدل السجلات غير المعدلة التابعة للدفعة المختارة فقط داخل معاملة ذرية بعد نسخ احتياطي موثق."
+                            else
+                                "Replaces only unmodified, unshared records from the selected batch atomically after a verified backup."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (importMode == ImportMode.REPLACE_BATCH) {
+                        Text(
+                            strings.selectBatchToReplace,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (activeBatches.isEmpty()) {
+                            Text(
+                                if (strings.isArabic) "لا توجد دفعات استيراد نشطة سابقة للاستبدال." else "No active previous import batches available to replace.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.warning
+                            )
+                        } else {
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                activeBatches.forEach { batch ->
+                                    FilterChip(
+                                        selected = selectedReplaceBatchId == batch.batchId,
+                                        onClick = { onSelectReplaceBatchId(batch.batchId) },
+                                        label = { Text("${batch.fileName} (${batch.insertedCount})") },
+                                        modifier = Modifier.testTag("replace_batch_selector_${batch.batchId}")
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -340,16 +548,61 @@ private fun ImportFlowScaffold(
 
         if (report != null) {
             item {
-                LedgerCard {
+                LedgerCard(modifier = Modifier.testTag("import_report_card")) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(if (strings.isArabic) "تقرير نتيجة الاستيراد" else "Import Report", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (strings.isArabic) "تقرير نتيجة الاستيراد" else "Import Report", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            StatusPill(
+                                text = report.operationType,
+                                textColor = if (report.success) semantic.success else semantic.danger,
+                                backgroundColor = if (report.success) semantic.successContainer else semantic.dangerContainer
+                            )
+                        }
+                        if (report.batchId.isNotBlank()) {
+                            Text("Batch ID: ${report.batchId}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
                         Text("${if (strings.isArabic) "الملف" else "File"}: ${report.fileName} (${report.fileType})")
+                        if (report.backupReference.isNotBlank()) {
+                            Text("${strings.verifiedBackupReceipt}: ${report.backupReference}", style = MaterialTheme.typography.labelSmall, color = semantic.success)
+                        }
                         Text("${if (strings.isArabic) "إجمالي الصفوف" else "Total Rows"}: ${report.totalRows}")
                         Text("${if (strings.isArabic) "عملاء جدد" else "New Customers"}: ${report.importedCustomers}", color = semantic.success)
                         Text("${if (strings.isArabic) "عملاء محدثون" else "Updated"}: ${report.updatedCustomers}")
                         Text("${if (strings.isArabic) "معاملات مستوردة" else "Transactions"}: ${report.importedTransactions}", color = semantic.success)
                         Text("${if (strings.isArabic) "تكرارات متخطاة" else "Skipped Duplicates"}: ${report.skippedDuplicates}", color = semantic.warning)
                         Text("${if (strings.isArabic) "سجلات غير صالحة" else "Invalid Rows"}: ${report.invalidRows}", color = semantic.danger)
+                        if (report.replacedCount > 0 || report.deletedCount > 0 || report.preservedCount > 0) {
+                            Text(
+                                if (strings.isArabic)
+                                    "مستبدلة/محذوفة: ${report.deletedCount} | محمية محفوظة: ${report.preservedCount}"
+                                else
+                                    "Replaced/Deleted: ${report.deletedCount} | Protected Preserved: ${report.preservedCount}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        report.warnings.forEach { w ->
+                            Text(w, style = MaterialTheme.typography.labelSmall, color = semantic.warning)
+                        }
+                        report.errors.take(5).forEach { e ->
+                            Text(e, style = MaterialTheme.typography.labelSmall, color = semantic.danger)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (lastDeletionResult != null) {
+            item {
+                LedgerCard(modifier = Modifier.testTag("batch_deletion_result_card")) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            lastDeletionResult.message,
+                            fontWeight = FontWeight.Bold,
+                            color = if (lastDeletionResult.success) semantic.success else semantic.danger
+                        )
+                        if (lastDeletionResult.backupReference.isNotBlank()) {
+                            Text("${strings.verifiedBackupReceipt}: ${lastDeletionResult.backupReference}", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
@@ -507,14 +760,58 @@ private fun ImportFlowScaffold(
                 }
             }
 
+            val needsManualReviewBanner = preview.parsedRows.any { it.requiresManualReview }
+            if (needsManualReviewBanner) {
+                item {
+                    LedgerCard(modifier = Modifier.testTag("pdf_manual_review_card")) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatusPill(
+                                text = strings.reviewPdfOcrWarning,
+                                textColor = semantic.warning,
+                                backgroundColor = semantic.warningContainer
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onTogglePdfReviewConfirmed(!pdfManualReviewConfirmed) },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = pdfManualReviewConfirmed,
+                                    onCheckedChange = { onTogglePdfReviewConfirmed(it) },
+                                    modifier = Modifier.testTag("pdf_manual_review_checkbox")
+                                )
+                                Text(
+                                    strings.confirmPdfReviewed,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (preview.manualReviewCount > 0) {
+                                TextButton(
+                                    onClick = onMarkAllPdfReviewed,
+                                    modifier = Modifier.testTag("mark_all_pdf_reviewed_button")
+                                ) {
+                                    Text("${strings.markAllReviewed} (${preview.manualReviewCount})")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 LedgerCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (strings.isArabic) "ملخص المعاينة ومعالجة التكرار" else "Preview & Duplicate Handling", fontWeight = FontWeight.Bold)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             StatusPill("${if (strings.isArabic) "صالح" else "Valid"}: ${preview.validCount}", semantic.success, semantic.successContainer)
                             StatusPill("${if (strings.isArabic) "مكرر" else "Dup"}: ${preview.duplicateCount}", semantic.warning, semantic.warningContainer)
                             StatusPill("${if (strings.isArabic) "خطأ" else "Err"}: ${preview.invalidCount}", semantic.danger, semantic.dangerContainer)
+                            if (preview.manualReviewCount > 0) {
+                                StatusPill("Review: ${preview.manualReviewCount}", semantic.warning, semantic.warningContainer)
+                            }
                             if (preview.aiCorrectedCount > 0) {
                                 StatusPill("AI: ${preview.aiCorrectedCount}", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
                             }
@@ -525,10 +822,13 @@ private fun ImportFlowScaffold(
                             FilterChip(selected = dupAction == DuplicateAction.IMPORT_NEW, onClick = { dupAction = DuplicateAction.IMPORT_NEW }, label = { Text(if (strings.isArabic) "استيراد كجديد" else "Import New") })
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val canConfirm = preview.validCount > 0 &&
+                                (validation == null || validation.isSafeToMerge) &&
+                                (importMode == ImportMode.ADD_NEW || !selectedReplaceBatchId.isNullOrBlank())
                             PrimaryActionButton(
                                 text = if (strings.isArabic) "تأكيد الاستيراد" else "Confirm Import",
                                 icon = Icons.Default.CheckCircle,
-                                enabled = preview.validCount > 0 && (validation == null || validation.isSafeToMerge),
+                                enabled = canConfirm,
                                 onClick = { onConfirmImport(dupAction) },
                                 modifier = Modifier.weight(1f).testTag("confirm_import_button")
                             )
@@ -542,7 +842,7 @@ private fun ImportFlowScaffold(
                 }
             }
 
-            items(preview.parsedRows.take(40), key = { it.rowIndex }) { row ->
+            items(preview.parsedRows.take(50), key = { it.rowIndex }) { row ->
                 LedgerCard {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -551,18 +851,48 @@ private fun ImportFlowScaffold(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (row.aiFixed) {
-                                StatusPill(
-                                    text = if (strings.isArabic) "مُصحح" else "Fixed",
-                                    textColor = MaterialTheme.colorScheme.primary,
-                                    backgroundColor = MaterialTheme.colorScheme.primaryContainer
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (row.currencyCode.isNotBlank()) {
+                                    StatusPill(
+                                        text = row.currencyCode,
+                                        textColor = MaterialTheme.colorScheme.primary,
+                                        backgroundColor = MaterialTheme.colorScheme.primaryContainer
+                                    )
+                                }
+                                if (row.requiresManualReview && !row.isManuallyEditedInPreview) {
+                                    StatusPill(
+                                        text = if (strings.isArabic) "مراجعة" else "Review",
+                                        textColor = semantic.warning,
+                                        backgroundColor = semantic.warningContainer
+                                    )
+                                } else if (row.aiFixed || row.isManuallyEditedInPreview) {
+                                    StatusPill(
+                                        text = if (strings.isArabic) "مُراجع" else "Edited",
+                                        textColor = MaterialTheme.colorScheme.primary,
+                                        backgroundColor = MaterialTheme.colorScheme.primaryContainer
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { editingRow = row },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("edit_preview_row_${row.rowIndex}")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = strings.editPreviewRow,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                         Text(
-                            "Open: ${row.openingBalance} | Debt: ${row.totalDebt} | Pay: ${row.totalPayments} | Amt: ${row.amount} ${row.transactionType}",
+                            "Open: ${row.openingBalance} | Debt: ${row.totalDebt} | Pay: ${row.totalPayments} | Amt: ${row.amount} ${row.transactionType} ${row.currencyCode}".trim(),
                             style = MaterialTheme.typography.bodySmall
                         )
+                        if (row.referenceNumber.isNotBlank()) {
+                            Text("Ref: ${row.referenceNumber}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         if (row.aiFixed && row.aiFixNote.isNotBlank()) {
                             Text(row.aiFixNote, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                         }
@@ -580,7 +910,300 @@ private fun ImportFlowScaffold(
                 }
             }
         }
+
+        if (importBatches.isNotEmpty()) {
+            item {
+                Text(
+                    strings.importBatchesTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            items(importBatches.take(15), key = { it.batchId }) { batch ->
+                LedgerCard(modifier = Modifier.testTag("import_batch_card_${batch.batchId}")) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${batch.fileName} (${batch.fileFormat})", fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${batch.batchId} • ${Formatters.formatDateTime(batch.importedAtMillis, strings.isArabic)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            StatusPill(
+                                text = batch.status,
+                                textColor = if (batch.status == "ACTIVE") semantic.success else semantic.warning,
+                                backgroundColor = if (batch.status == "ACTIVE") semantic.successContainer else semantic.warningContainer
+                            )
+                        }
+                        Text(
+                            "+${batch.insertedCount} ins | ${batch.updatedCount} upd | ${batch.deletedCount} del | ${batch.preservedCount} kept",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (batch.backupReference.isNotBlank()) {
+                            Text(
+                                "${strings.verifiedBackupReceipt}: ${batch.backupReference}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.success
+                            )
+                        }
+                        if (batch.status == "ACTIVE") {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onSelectImportMode(ImportMode.REPLACE_BATCH)
+                                        onSelectReplaceBatchId(batch.batchId)
+                                    },
+                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                                ) {
+                                    Text(if (strings.isArabic) "تحديد للاستبدال" else "Use for Replace")
+                                }
+                                OutlinedButton(
+                                    onClick = { onRequestDeleteBatch(batch.batchId) },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.danger),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("delete_batch_btn_${batch.batchId}")
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = strings.deleteBatch)
+                                    Spacer(Modifier.padding(horizontal = 2.dp))
+                                    Text(strings.deleteBatch)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+
+    editingRow?.let { targetRow ->
+        PreviewRowEditDialog(
+            row = targetRow,
+            isArabic = strings.isArabic,
+            onSave = { updated ->
+                editingRow = null
+                onUpdatePreviewRow(updated)
+            },
+            onDismiss = { editingRow = null }
+        )
+    }
+
+    pendingConflict?.let { conflictReport ->
+        BatchProtectionConflictDialog(
+            report = conflictReport,
+            isDeleteAction = pendingDeleteBatchId != null,
+            isArabic = strings.isArabic,
+            onResolve = onResolveConflict,
+            onDismiss = onDismissConflict
+        )
+    }
+}
+
+@Composable
+private fun PreviewRowEditDialog(
+    row: ParsedImportRow,
+    isArabic: Boolean,
+    onSave: (ParsedImportRow) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember(row) { mutableStateOf(row.customerName) }
+    var phone by remember(row) { mutableStateOf(row.phone) }
+    var amount by remember(row) { mutableStateOf(if (row.amount > 0.0) row.amount.toString() else "") }
+    var opening by remember(row) { mutableStateOf(if (row.openingBalance != 0.0) row.openingBalance.toString() else "") }
+    var currency by remember(row) { mutableStateOf(row.currencyCode) }
+    var refNum by remember(row) { mutableStateOf(row.referenceNumber) }
+    var txType by remember(row) { mutableStateOf(row.transactionType) }
+    var notes by remember(row) { mutableStateOf(row.notes) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (isArabic) "تعديل الصف #${row.rowIndex}" else "Edit Row #${row.rowIndex}",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(if (isArabic) "اسم العميل" else "Customer Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_row_name_input")
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text(if (isArabic) "الهاتف" else "Phone") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_row_phone_input")
+                )
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = it },
+                    label = { Text(if (isArabic) "المبلغ" else "Amount") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_row_amount_input")
+                )
+                OutlinedTextField(
+                    value = opening,
+                    onValueChange = { opening = it },
+                    label = { Text(if (isArabic) "الرصيد الافتتاحي" else "Opening Balance") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = currency,
+                    onValueChange = { currency = it },
+                    label = { Text(if (isArabic) "العملة (مثل SAR / YER / USD)" else "Currency (e.g., SAR / YER / USD)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = txType,
+                    onValueChange = { txType = it },
+                    label = { Text(if (isArabic) "نوع المعاملة (DEBT / PAYMENT)" else "Transaction Type (DEBT / PAYMENT)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = refNum,
+                    onValueChange = { refNum = it },
+                    label = { Text(if (isArabic) "الرقم المرجعي" else "Reference Number") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text(if (isArabic) "ملاحظات" else "Notes") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsedAmt = Formatters.parseAmount(amount) ?: 0.0
+                    val parsedOpen = Formatters.parseAmount(opening) ?: 0.0
+                    onSave(
+                        row.copy(
+                            customerName = name.trim(),
+                            phone = phone.trim(),
+                            amount = parsedAmt,
+                            openingBalance = parsedOpen,
+                            currencyCode = currency.trim(),
+                            referenceNumber = refNum.trim(),
+                            transactionType = txType.trim().ifBlank { "DEBT" },
+                            notes = notes.trim()
+                        )
+                    )
+                },
+                modifier = Modifier.testTag("save_preview_row_button")
+            ) {
+                Text(if (isArabic) "حفظ واعتماد" else "Save Row")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (isArabic) "إلغاء" else "Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun BatchProtectionConflictDialog(
+    report: BatchProtectionReport,
+    isDeleteAction: Boolean,
+    isArabic: Boolean,
+    onResolve: (BatchProtectionResolution) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val semantic = LocalLedgerColors.current
+    val actionTitle = when {
+        isDeleteAction && isArabic -> "تأكيد حذف دفعة الاستيراد"
+        isDeleteAction -> "Confirm Batch Deletion"
+        isArabic -> "تأكيد استبدال دفعة الاستيراد"
+        else -> "Confirm Batch Replacement"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(actionTitle, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val eligibleCount = report.eligibleDeleteCustomers + report.eligibleDeleteTransactions + report.eligibleDeleteProducts
+                val protectedCount = report.conflicts.size
+                Text(
+                    if (isArabic)
+                        "الدفعة: ${report.targetFileName} (${report.targetBatchId})\nسيتم إنشاء نسخة احتياطية موثقة قبل التنفيذ."
+                    else
+                        "Batch: ${report.targetFileName} (${report.targetBatchId})\nA verified backup will be created before any modification.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                StatusPill(
+                    text = if (isArabic)
+                        "سجلات مؤهلة للحذف: $eligibleCount | محمية: $protectedCount"
+                    else
+                        "Eligible to remove: $eligibleCount | Protected: $protectedCount",
+                    textColor = if (report.hasProtectedRecords) semantic.warning else semantic.success,
+                    backgroundColor = if (report.hasProtectedRecords) semantic.warningContainer else semantic.successContainer
+                )
+                if (report.conflicts.isNotEmpty()) {
+                    Text(
+                        if (isArabic) "السجلات المحمية والمشتركة:" else "Protected & Shared Records:",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    report.conflicts.take(8).forEach { c ->
+                        Text(
+                            "• ${c.label}: ${c.details}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(
+                    onClick = { onResolve(BatchProtectionResolution.KEEP_PROTECTED_REPLACE_REST) },
+                    modifier = Modifier.fillMaxWidth().testTag("confirm_batch_keep_protected_btn")
+                ) {
+                    Text(
+                        if (isArabic) "الاحتفاظ بالمحمية وتنفيذ الباقي" else "Keep Protected & Process Eligible"
+                    )
+                }
+                if (report.hasProtectedRecords) {
+                    OutlinedButton(
+                        onClick = { onResolve(BatchProtectionResolution.DETACH_PROTECTED_KEEP_RECORDS) },
+                        modifier = Modifier.fillMaxWidth().testTag("confirm_batch_detach_keep_btn")
+                    ) {
+                        Text(
+                            if (isArabic) "فك الارتباط والاحتفاظ بكل السجلات" else "Detach & Keep All Records"
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = { onResolve(BatchProtectionResolution.CANCEL) },
+                    modifier = Modifier.fillMaxWidth().testTag("cancel_batch_conflict_btn")
+                ) {
+                    Text(if (isArabic) "إلغاء" else "Cancel")
+                }
+            }
+        }
+    )
 }
 
 @Composable
@@ -991,6 +1614,7 @@ fun ImportLogsScreen(vm: MainViewModel) {
     val strings = LocalAppStrings.current
     val semantic = LocalLedgerColors.current
     val importLogs by vm.importHistory.collectAsStateWithLifecycle()
+    val batchAudits by vm.importBatchAudits.collectAsStateWithLifecycle()
     val backupLogs by vm.backupHistory.collectAsStateWithLifecycle()
     val auditLogs by vm.auditLogs.collectAsStateWithLifecycle()
     val errorLogs by vm.technicalErrors.collectAsStateWithLifecycle()
@@ -1006,6 +1630,7 @@ fun ImportLogsScreen(vm: MainViewModel) {
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = tab == "IMPORT", onClick = { tab = "IMPORT" }, label = { Text(if (strings.isArabic) "سجل الاستيراد" else "Imports") })
+                FilterChip(selected = tab == "BATCH_AUDITS", onClick = { tab = "BATCH_AUDITS" }, label = { Text("${strings.batchAuditsTab} (${batchAudits.size})") }, modifier = Modifier.testTag("tab_batch_audits"))
                 FilterChip(selected = tab == "BACKUP", onClick = { tab = "BACKUP" }, label = { Text(if (strings.isArabic) "النسخ الاحتياطي" else "Backups") })
                 FilterChip(selected = tab == "AUDIT", onClick = { tab = "AUDIT" }, label = { Text(if (strings.isArabic) "سجل التدقيق" else "Audit Log") })
                 FilterChip(selected = tab == "ERRORS", onClick = { tab = "ERRORS" }, label = { Text("${if (strings.isArabic) "الأخطاء التقنية" else "Tech Errors"} (${errorLogs.size})") })
@@ -1026,6 +1651,38 @@ fun ImportLogsScreen(vm: MainViewModel) {
                             if (imp.errorDetails.isNotBlank()) {
                                 Text(imp.errorDetails, style = MaterialTheme.typography.labelSmall, color = semantic.danger)
                             }
+                        }
+                    }
+                }
+            }
+            "BATCH_AUDITS" -> {
+                if (batchAudits.isEmpty()) item { EmptyStateCard(strings.noDataYet, "") }
+                else items(batchAudits, key = { it.id }) { ba ->
+                    LedgerCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("${ba.sourceFileName} • ${ba.operationType}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                StatusPill(
+                                    text = if (ba.userConfirmed) "CONFIRMED" else "UNCONFIRMED",
+                                    textColor = if (ba.failedCount == 0) semantic.success else semantic.danger,
+                                    backgroundColor = if (ba.failedCount == 0) semantic.successContainer else semantic.dangerContainer
+                                )
+                            }
+                            Text("Batch: ${ba.batchId}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Ins: ${ba.insertedCount} | Upd: ${ba.updatedCount} | Del: ${ba.deletedCount} | Kept: ${ba.preservedCount} | Fail: ${ba.failedCount}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (ba.backupReference.isNotBlank()) {
+                                Text("Backup: ${ba.backupReference}", style = MaterialTheme.typography.labelSmall, color = semantic.success)
+                            }
+                            if (ba.details.isNotBlank()) {
+                                Text(ba.details, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (ba.errorDetails.isNotBlank()) {
+                                Text(ba.errorDetails, style = MaterialTheme.typography.labelSmall, color = semantic.danger)
+                            }
+                            Text(Formatters.formatDateTime(ba.timestampMillis, strings.isArabic), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }

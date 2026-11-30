@@ -21,8 +21,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,6 +40,7 @@ import com.example.models.CurrencyEntity
 import com.example.models.ExpenseIncomeEntity
 import com.example.models.ProductEntity
 import com.example.ui.MainViewModel
+import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.LedgerCard
@@ -62,6 +66,7 @@ fun ProductsScreen(
     val currency = vm.currentCurrencySymbol()
 
     var editingId by remember { mutableStateOf<Long?>(null) }
+    var editingImportSourceKey by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var sku by remember { mutableStateOf("") }
     var barcode by remember { mutableStateOf("") }
@@ -78,6 +83,22 @@ fun ProductsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var filterSupplierId by remember(preselectedSupplierId) {
         mutableStateOf(preselectedSupplierId.takeIf { it > 0L })
+    }
+
+    fun resetProductForm() {
+        editingId = null
+        editingImportSourceKey = ""
+        name = ""
+        sku = ""
+        barcode = ""
+        category = "General"
+        unit = "PCS"
+        costText = ""
+        sellText = ""
+        stockText = "0"
+        minStockText = "5"
+        notes = ""
+        selectedSupplierId = preselectedSupplierId.takeIf { it > 0L }
     }
 
     val filteredProducts = remember(products, searchQuery, filterSupplierId) {
@@ -121,11 +142,22 @@ fun ProductsScreen(
         item {
             LedgerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = if (editingId != null) (if (strings.isArabic) "تعديل الصنف" else "Edit Item") else (if (strings.isArabic) "إدخال صنف جديد" else "Enter New Item"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (editingId != null) (if (strings.isArabic) "تعديل الصنف" else "Edit Item") else (if (strings.isArabic) "إدخال صنف جديد" else "Enter New Item"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (editingId != null) {
+                            TextButton(onClick = { resetProductForm() }) {
+                                Text(strings.cancel)
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
@@ -247,10 +279,11 @@ fun ProductsScreen(
                                         minStockAlert = Formatters.parseAmount(minStockText) ?: 5.0,
                                         supplierId = chosenSup?.id,
                                         supplierName = chosenSup?.name.orEmpty(),
-                                        notes = notes.trim()
+                                        notes = notes.trim(),
+                                        importSourceKey = editingImportSourceKey
                                     )
                                 )
-                                editingId = null; name = ""; sku = ""; barcode = ""; costText = ""; sellText = ""; stockText = "0"; notes = ""
+                                resetProductForm()
                             }
                         },
                         modifier = Modifier.fillMaxWidth().testTag("save_product_button")
@@ -290,7 +323,9 @@ fun ProductsScreen(
         } else {
             items(filteredProducts, key = { it.id }) { p ->
                 LedgerCard(onClick = {
-                    editingId = p.id; name = p.name; sku = p.sku; barcode = p.barcode
+                    editingId = p.id
+                    editingImportSourceKey = p.importSourceKey
+                    name = p.name; sku = p.sku; barcode = p.barcode
                     category = p.category; unit = p.unit
                     costText = p.costPrice.toString(); sellText = p.sellPrice.toString()
                     stockText = p.stockQuantity.toString(); minStockText = p.minStockAlert.toString()
@@ -328,10 +363,16 @@ fun InventoryScreen(vm: MainViewModel) {
     val products by vm.products.collectAsStateWithLifecycle()
     val movements by vm.inventoryMovements.collectAsStateWithLifecycle()
 
-    var selectedProductId by remember(products) { mutableStateOf(products.firstOrNull()?.id) }
+    var selectedProductId by remember { mutableStateOf<Long?>(null) }
     var moveType by remember { mutableStateOf("IN") }
     var qtyText by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
+
+    LaunchedEffect(products) {
+        if (selectedProductId == null || products.none { it.id == selectedProductId }) {
+            selectedProductId = products.firstOrNull()?.id
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -497,14 +538,37 @@ fun ExpensesIncomeScreen(vm: MainViewModel) {
     val semantic = LocalLedgerColors.current
     val itemsList by vm.expensesIncome.collectAsStateWithLifecycle()
     val accounts by vm.accountsWithBalances.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
 
     var editingItemId by remember { mutableStateOf<Long?>(null) }
+    var editingCurrencyCode by remember { mutableStateOf<String?>(null) }
     var type by remember { mutableStateOf("EXPENSE") }
     var title by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Operating") }
     var amountText by remember { mutableStateOf("") }
+    var selectedAccountId by remember { mutableStateOf<Long?>(null) }
+    var dateMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var notes by remember { mutableStateOf("") }
+
+    LaunchedEffect(accounts) {
+        if (selectedAccountId == null || accounts.none { it.account.id == selectedAccountId }) {
+            selectedAccountId = accounts.firstOrNull { it.account.isDefault }?.account?.id
+                ?: accounts.firstOrNull()?.account?.id
+        }
+    }
+
+    fun resetExpenseForm() {
+        editingItemId = null
+        editingCurrencyCode = null
+        title = ""
+        category = "Operating"
+        amountText = ""
+        notes = ""
+        dateMillis = System.currentTimeMillis()
+        selectedAccountId = accounts.firstOrNull { it.account.isDefault }?.account?.id
+            ?: accounts.firstOrNull()?.account?.id
+    }
 
     val totalIncome = itemsList.filter { it.type == "INCOME" }.sumOf { it.amount }
     val totalExpense = itemsList.filter { it.type == "EXPENSE" }.sumOf { it.amount }
@@ -538,14 +602,38 @@ fun ExpensesIncomeScreen(vm: MainViewModel) {
         item {
             LedgerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = type == "EXPENSE", onClick = { type = "EXPENSE" }, label = { Text(if (strings.isArabic) "مصروف" else "Expense") })
-                        FilterChip(selected = type == "INCOME", onClick = { type = "INCOME" }, label = { Text(if (strings.isArabic) "إيراد" else "Income") })
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = type == "EXPENSE", onClick = { type = "EXPENSE" }, label = { Text(if (strings.isArabic) "مصروف" else "Expense") })
+                            FilterChip(selected = type == "INCOME", onClick = { type = "INCOME" }, label = { Text(if (strings.isArabic) "إيراد" else "Income") })
+                        }
+                        if (editingItemId != null) {
+                            TextButton(onClick = { resetExpenseForm() }) {
+                                Text(strings.cancel)
+                            }
+                        }
                     }
                     OutlinedTextField(title, { title = it }, label = { Text(if (strings.isArabic) "العنوان *" else "Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(category, { category = it }, label = { Text(strings.category) }, singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedTextField(amountText, { amountText = it }, label = { Text("${strings.amount} *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    DatePickerField(label = strings.date, selectedMillis = dateMillis, onDateSelected = { dateMillis = it })
+                    if (accounts.isNotEmpty()) {
+                        Text(strings.accounts, style = MaterialTheme.typography.labelLarge)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            accounts.forEach { acc ->
+                                FilterChip(
+                                    selected = selectedAccountId == acc.account.id,
+                                    onClick = { selectedAccountId = acc.account.id },
+                                    label = { Text(acc.account.name) }
+                                )
+                            }
+                        }
                     }
                     OutlinedTextField(notes, { notes = it }, label = { Text(strings.notes) }, modifier = Modifier.fillMaxWidth())
                     PrimaryActionButton(
@@ -559,14 +647,16 @@ fun ExpensesIncomeScreen(vm: MainViewModel) {
                                     ExpenseIncomeEntity(
                                         id = editingItemId ?: 0L,
                                         type = type,
-                                        category = category.trim(),
-                                        accountId = accounts.firstOrNull()?.account?.id,
+                                        category = category.trim().ifBlank { "Operating" },
+                                        accountId = selectedAccountId ?: accounts.firstOrNull()?.account?.id,
                                         amount = amt,
+                                        currencyCode = editingCurrencyCode ?: settings.defaultCurrencyCode,
+                                        dateMillis = dateMillis,
                                         title = title.trim(),
                                         notes = notes.trim()
                                     )
                                 )
-                                editingItemId = null; title = ""; amountText = ""; notes = ""
+                                resetExpenseForm()
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -578,10 +668,13 @@ fun ExpensesIncomeScreen(vm: MainViewModel) {
             val isInc = item.type == "INCOME"
             LedgerCard(onClick = {
                 editingItemId = item.id
+                editingCurrencyCode = item.currencyCode
                 type = item.type
                 title = item.title
                 category = item.category
                 amountText = item.amount.toString()
+                selectedAccountId = item.accountId ?: accounts.firstOrNull { it.account.isDefault }?.account?.id ?: accounts.firstOrNull()?.account?.id
+                dateMillis = item.dateMillis
                 notes = item.notes
             }) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

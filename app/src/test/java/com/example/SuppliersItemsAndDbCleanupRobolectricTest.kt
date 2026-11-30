@@ -21,15 +21,19 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToString
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.backup.BackupManager
 import com.example.database.AppDatabase
 import com.example.importexport.DatabaseSchemaValidator
+import com.example.importexport.ImportBatchProtectionEngine
 import com.example.importexport.ImportEngine
 import com.example.importexport.ItemFieldKeys
 import com.example.importexport.ItemsExcelImporter
 import com.example.importexport.SqliteImporter
 import com.example.importexport.TabularCodec
+import com.example.models.BatchProtectionResolution
 import com.example.models.CustomerEntity
 import com.example.models.DuplicateAction
+import com.example.models.ImportMode
 import com.example.models.ProductEntity
 import com.example.repositories.LedgerRepository
 import kotlinx.coroutines.flow.first
@@ -319,9 +323,12 @@ class SuppliersItemsAndDbCleanupRobolectricTest {
                 rawRows = parsedA1.rows,
                 columnMapping = engine.autoMapColumns(parsedA1.columns)
             )
-            val repA1 = engine.executeImport(previewA1, "SAR", DuplicateAction.SKIP) {
-                validator.verifyPostMergeRoomIntegrity()
-            }
+            val repA1 = engine.executeImport(
+                preview = previewA1,
+                defaultCurrencyCode = "SAR",
+                defaultDuplicateAction = DuplicateAction.SKIP,
+                postMergeValidator = { validator.verifyPostMergeRoomIntegrity() }
+            )
             assertTrue(repA1.success)
 
             // 3. Import File B ("february_ledger.csv"): adds Khalid (400 debt) and appends payment (100) to Sara FileA
@@ -340,9 +347,12 @@ class SuppliersItemsAndDbCleanupRobolectricTest {
                 rawRows = parsedB.rows,
                 columnMapping = engine.autoMapColumns(parsedB.columns)
             )
-            val repB = engine.executeImport(previewB, "SAR", DuplicateAction.SKIP) {
-                validator.verifyPostMergeRoomIntegrity()
-            }
+            val repB = engine.executeImport(
+                preview = previewB,
+                defaultCurrencyCode = "SAR",
+                defaultDuplicateAction = DuplicateAction.SKIP,
+                postMergeValidator = { validator.verifyPostMergeRoomIntegrity() }
+            )
             assertTrue(repB.success)
 
             // Baseline checks before re-import
@@ -350,11 +360,14 @@ class SuppliersItemsAndDbCleanupRobolectricTest {
             val saraBefore = db.customerDao().getAllCustomersOnce().first { it.fullName == "Sara FileA" }
             assertEquals(200.0, repo.computeCurrentBalanceInternal(saraBefore.id), 0.01)
 
-            // 4. Re-import File A ("january_ledger.csv") with updated rows:
-            //    - Ali Manual debt changes 200 -> 350
-            //    - Sara FileA debt changes 300 -> 600
+            // 4. Re-import File A ("january_ledger.csv") using explicit Mode 2 (REPLACE_BATCH)
+            //    with verified pre-operation backup:
+            //    - Ali Manual debt changes 200 -> 350 (manual 500 preserved)
+            //    - Sara FileA debt changes 300 -> 600 (File B 100 payment preserved)
             //    - Omar OnlyA removed from File A
             //    - Zaid NewA added (250)
+            val backupManager = BackupManager(context, db)
+            val protectionEngine = ImportBatchProtectionEngine(db, repo)
             val fileACsvV2 = """
                 customer_name,phone,amount,transaction_type
                 Ali Manual,0501111111,350,DEBT
@@ -369,12 +382,23 @@ class SuppliersItemsAndDbCleanupRobolectricTest {
                 selectedTable = "",
                 columns = parsedA2.columns,
                 rawRows = parsedA2.rows,
-                columnMapping = engine.autoMapColumns(parsedA2.columns)
+                columnMapping = engine.autoMapColumns(parsedA2.columns),
+                sourceFileSha256 = parsedA2.fileSha256,
+                targetReplaceBatchId = repA1.batchId
             )
-            val repA2 = engine.executeImport(previewA2, "SAR", DuplicateAction.SKIP) {
-                validator.verifyPostMergeRoomIntegrity()
-            }
+            val repA2 = engine.executeImport(
+                preview = previewA2,
+                defaultCurrencyCode = "SAR",
+                defaultDuplicateAction = DuplicateAction.SKIP,
+                postMergeValidator = { validator.verifyPostMergeRoomIntegrity() },
+                importMode = ImportMode.REPLACE_BATCH,
+                targetReplaceBatchId = repA1.batchId,
+                backupManager = backupManager,
+                protectionEngine = protectionEngine,
+                userConfirmedBatchAction = true
+            )
             assertTrue(repA2.success)
+            assertTrue(repA2.backupReference.isNotBlank())
 
             val allCustomers = db.customerDao().getAllCustomersOnce()
             // Omar OnlyA (exclusive to File A) was removed cleanly
@@ -394,6 +418,76 @@ class SuppliersItemsAndDbCleanupRobolectricTest {
             // Khalid FileB untouched = 400
             val khalid = allCustomers.first { it.fullName == "Khalid FileB" }
             assertEquals(400.0, repo.computeCurrentBalanceInternal(khalid.id), 0.01)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `mode ADD_NEW preserves all prior batches and batch deletion protects manually modified records`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            AppDatabase.seedDefaults(db)
+            val repo = LedgerRepository(db)
+            val codec = TabularCodec(context)
+            val engine = ImportEngine(db, repo)
+            val validator = DatabaseSchemaValidator(db)
+            val backupManager = BackupManager(context, db)
+            val protectionEngine = ImportBatchProtectionEngine(db, repo)
+
+            // Import Batch 1 (2 exclusive customers)
+            val csv1 = """
+                customer_name,phone,amount,transaction_type
+                Batch1 Protected,0501010101,100,DEBT
+                Batch1 Unmodified,0502020202,200,DEBT
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+            val p1 = codec.parseCsv(csv1, "batch1.csv").getOrThrow()
+            val prev1 = engine.buildPreview(p1.fileName, p1.fileType, emptyList(), "", p1.columns, p1.rows, engine.autoMapColumns(p1.columns), sourceFileSha256 = p1.fileSha256)
+            val rep1 = engine.executeImport(prev1, "SAR", DuplicateAction.SKIP, backupManager = backupManager, protectionEngine = protectionEngine)
+            assertTrue(rep1.success)
+
+            // Import Batch 2 using ADD_NEW with same fileName -> must preserve ALL Batch 1 records
+            val csv2 = """
+                customer_name,phone,amount,transaction_type
+                Batch2 Customer,0503030303,300,DEBT
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+            val p2 = codec.parseCsv(csv2, "batch1.csv").getOrThrow()
+            val prev2 = engine.buildPreview(p2.fileName, p2.fileType, emptyList(), "", p2.columns, p2.rows, engine.autoMapColumns(p2.columns), sourceFileSha256 = p2.fileSha256)
+            val rep2 = engine.executeImport(prev2, "SAR", DuplicateAction.SKIP, importMode = ImportMode.ADD_NEW, backupManager = backupManager, protectionEngine = protectionEngine)
+            assertTrue(rep2.success)
+            assertEquals(3, db.customerDao().getAllCustomersOnce().size)
+
+            // User edits "Batch1 Protected" manually -> must set isManuallyModified = true and block deletion
+            val protCust = db.customerDao().getAllCustomersOnce().first { it.fullName == "Batch1 Protected" }
+            repo.updateCustomer(protCust.copy(notes = "Verified by accountant"))
+
+            // Attempting batch delete without user confirmation must fail safely
+            val unconfirmed = protectionEngine.deleteBatchSafely(
+                batchId = rep1.batchId,
+                backupManager = backupManager,
+                userConfirmed = false
+            )
+            assertFalse(unconfirmed.success)
+
+            // Confirmed batch delete must verify backup, keep modified customer, and delete unmodified one
+            val analysis = protectionEngine.analyzeBatchProtection(rep1.batchId, "DELETE")
+            assertTrue(analysis.hasProtectedRecords)
+            val deletedRes = protectionEngine.deleteBatchSafely(
+                batchId = rep1.batchId,
+                backupManager = backupManager,
+                userConfirmed = true,
+                resolution = BatchProtectionResolution.KEEP_PROTECTED_REPLACE_REST,
+                postMergeValidator = { validator.verifyPostMergeRoomIntegrity() }
+            )
+            assertTrue(deletedRes.success)
+            assertTrue(deletedRes.backupReference.isNotBlank())
+            val remaining = db.customerDao().getAllCustomersOnce()
+            assertTrue(remaining.any { it.fullName == "Batch1 Protected" })
+            assertTrue(remaining.any { it.fullName == "Batch2 Customer" })
+            assertFalse(remaining.any { it.fullName == "Batch1 Unmodified" })
         } finally {
             db.close()
         }
@@ -436,7 +530,8 @@ class SuppliersItemsAndDbCleanupRobolectricTest {
                 itemsImporter.autoMapColumns(parsedA1.columns),
                 repo.allProductsFlow.first()
             )
-            repo.importProductsBatch(prevA1, DuplicateAction.SKIP)
+            repo.importProductsBatch(prevA1, DuplicateAction.SKIP, fileSha256 = parsedA1.fileSha256)
+            val batchA1 = repo.importBatchesFlow.first().first { it.fileName == "catalog.xlsx" }
 
             // File B
             val baosB = ByteArrayOutputStream()
@@ -457,9 +552,9 @@ class SuppliersItemsAndDbCleanupRobolectricTest {
                 itemsImporter.autoMapColumns(parsedB.columns),
                 repo.allProductsFlow.first()
             )
-            repo.importProductsBatch(prevB, DuplicateAction.SKIP)
+            repo.importProductsBatch(prevB, DuplicateAction.SKIP, fileSha256 = parsedB.fileSha256)
 
-            // Re-import File A v2: CAT-1 updated to 35, CAT-2 removed, CAT-3 added
+            // Re-import File A v2 using explicit REPLACE_BATCH against batchA1: CAT-1 updated to 35, CAT-2 removed, CAT-3 added
             val baosA2 = ByteArrayOutputStream()
             codec.writeXlsx(
                 output = baosA2,
@@ -479,10 +574,16 @@ class SuppliersItemsAndDbCleanupRobolectricTest {
                 parsedA2.columns,
                 parsedA2.rows,
                 itemsImporter.autoMapColumns(parsedA2.columns),
-                repo.allProductsFlow.first()
+                repo.allProductsFlow.first().filter { it.importBatchId != batchA1.batchId }
             )
             assertEquals(0, prevA2.duplicateCount)
-            repo.importProductsBatch(prevA2, DuplicateAction.SKIP)
+            repo.importProductsBatch(
+                preview = prevA2,
+                duplicateAction = DuplicateAction.SKIP,
+                importMode = ImportMode.REPLACE_BATCH,
+                targetReplaceBatchId = batchA1.batchId,
+                fileSha256 = parsedA2.fileSha256
+            )
 
             val allProducts = repo.allProductsFlow.first()
             val bySku = allProducts.associateBy { it.sku }

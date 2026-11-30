@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.cloud.findActivity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -113,7 +115,14 @@ fun TransfersScreen(vm: MainViewModel) {
 
     var confirmTargetTransfer by remember { mutableStateOf<TransferEntity?>(null) }
     var confirmCustomerId by remember { mutableStateOf<Long?>(null) }
-    var confirmAccountId by remember { mutableStateOf(accounts.firstOrNull()?.account?.id) }
+    var confirmAccountId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(accounts, confirmTargetTransfer) {
+        if (confirmAccountId == null || accounts.none { it.account.id == confirmAccountId }) {
+            confirmAccountId = accounts.firstOrNull { it.account.isDefault }?.account?.id
+                ?: accounts.firstOrNull()?.account?.id
+        }
+    }
 
     val filtered = remember(transfers, statusFilter) {
         if (statusFilter == "ALL") transfers else transfers.filter { it.status == statusFilter }
@@ -299,6 +308,7 @@ fun InvoicesScreen(
     val customers by vm.customerSummaries.collectAsStateWithLifecycle()
     val products by vm.products.collectAsStateWithLifecycle()
     val accounts by vm.accountsWithBalances.collectAsStateWithLifecycle()
+    val allTransactions by vm.allTransactions.collectAsStateWithLifecycle()
     val pendingOcrDraft by vm.pendingInvoiceOcrDraft.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
@@ -308,7 +318,24 @@ fun InvoicesScreen(
     var editingInvoiceId by remember { mutableStateOf<Long?>(null) }
     var selectedCustomerId by remember(preselectedCustomerId) { mutableStateOf(preselectedCustomerId.takeIf { it > 0L }) }
     var merchantNameInput by remember { mutableStateOf("") }
-    var selectedAccountId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
+    var selectedAccountId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(accounts) {
+        if (selectedAccountId == null || accounts.none { it.account.id == selectedAccountId }) {
+            selectedAccountId = accounts.firstOrNull { it.account.isDefault }?.account?.id
+                ?: accounts.firstOrNull()?.account?.id
+        }
+    }
+
+    LaunchedEffect(preselectedCustomerId, activeCustomers) {
+        if (preselectedCustomerId > 0L && editingInvoiceId == null) {
+            selectedCustomerId = preselectedCustomerId
+            val matched = activeCustomers.firstOrNull { it.customer.id == preselectedCustomerId }
+            if (matched != null && merchantNameInput.isBlank()) {
+                merchantNameInput = matched.customer.fullName
+            }
+        }
+    }
     var discountText by remember { mutableStateOf("0") }
     var taxText by remember { mutableStateOf("0") }
     var paidText by remember { mutableStateOf("0") }
@@ -323,6 +350,27 @@ fun InvoicesScreen(
         val uri = pendingReceiptCameraUri
         if (captured && uri != null) {
             vm.scanReceiptForNewInvoice(uri, "receipt_${System.currentTimeMillis()}.jpg")
+        }
+    }
+    val receiptCameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val activity = context.findActivity()
+        val item = vm.onPermissionResult(Manifest.permission.CAMERA, granted, activity)
+        if (granted) {
+            vm.suppressNextBackgroundLock()
+            val uri = vm.createOcrCameraCaptureUri()
+            pendingReceiptCameraUri = uri
+            receiptCameraLauncher.launch(uri)
+        } else {
+            val permDenied = item?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED
+            vm.postMessage(
+                if (strings.isArabic) {
+                    if (permDenied) "صلاحية الكاميرا مرفوضة نهائياً؛ افتح الإعدادات أو أدخل بيانات الفاتورة يدوياً."
+                    else "تم رفض صلاحية الكاميرا؛ استخدم المعرض أو الإدخال اليدوي."
+                } else {
+                    if (permDenied) "Camera permission permanently denied; open App Settings or enter invoice manually."
+                    else "Camera permission denied; pick a photo or enter invoice manually."
+                }
+            )
         }
     }
     val receiptGalleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -379,6 +427,8 @@ fun InvoicesScreen(
         editingInvoiceId = null
         selectedCustomerId = null
         merchantNameInput = ""
+        selectedAccountId = accounts.firstOrNull { it.account.isDefault }?.account?.id
+            ?: accounts.firstOrNull()?.account?.id
         discountText = "0"
         taxText = "0"
         paidText = "0"
@@ -646,10 +696,26 @@ fun InvoicesScreen(
                                 text = if (strings.isArabic) "كاميرا" else "Scan Camera",
                                 icon = Icons.Default.CameraAlt,
                                 onClick = {
-                                    vm.suppressNextBackgroundLock()
-                                    val uri = vm.createOcrCameraCaptureUri()
-                                    pendingReceiptCameraUri = uri
-                                    receiptCameraLauncher.launch(uri)
+                                    val activity = context.findActivity()
+                                    val camState = vm.permissionManager.evaluatePermission(com.example.permissions.AppPermissionId.CAMERA, activity)
+                                    when {
+                                        !vm.permissionManager.hasCameraHardware() -> {
+                                            vm.postMessage(if (strings.isArabic) "لا توجد كاميرا في هذا الجهاز" else "No camera hardware available")
+                                        }
+                                        vm.permissionManager.hasCameraPermission() -> {
+                                            vm.suppressNextBackgroundLock()
+                                            val uri = vm.createOcrCameraCaptureUri()
+                                            pendingReceiptCameraUri = uri
+                                            receiptCameraLauncher.launch(uri)
+                                        }
+                                        camState.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED -> {
+                                            com.example.permissions.AndroidSettingsManager.openAppSettings(context)
+                                        }
+                                        else -> {
+                                            vm.markPermissionRequested(Manifest.permission.CAMERA)
+                                            receiptCameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.weight(1f).testTag("invoice_scan_receipt_camera_btn")
                             )
@@ -935,6 +1001,15 @@ fun InvoicesScreen(
                             editingInvoiceId = inv.id
                             selectedCustomerId = inv.customerId
                             merchantNameInput = inv.customerName
+                            val matchedTxAccountId = allTransactions.firstOrNull { tx ->
+                                (inv.createdDebtId != null && tx.id == inv.createdDebtId) ||
+                                    (tx.customerId == inv.customerId &&
+                                        (tx.referenceNumber == inv.invoiceNumber || tx.referenceNumber == "${inv.invoiceNumber}-PAY") &&
+                                        tx.accountId != null)
+                            }?.accountId
+                            selectedAccountId = matchedTxAccountId
+                                ?: accounts.firstOrNull { it.account.isDefault }?.account?.id
+                                ?: accounts.firstOrNull()?.account?.id
                             discountText = inv.discount.toString()
                             taxText = inv.tax.toString()
                             paidText = inv.paidAmount.toString()
@@ -1011,11 +1086,18 @@ fun VouchersScreen(
     var voucherType by remember(initialVoucherType) { mutableStateOf(initialVoucherType) } // RECEIPT or DISBURSEMENT
     var partyName by remember { mutableStateOf("") }
     var selectedCustomerId by remember(preselectedCustomerId) { mutableStateOf(preselectedCustomerId.takeIf { it > 0L }) }
-    var selectedAccountId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
+    var selectedAccountId by remember { mutableStateOf<Long?>(null) }
     var amountText by remember { mutableStateOf("") }
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var description by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+
+    LaunchedEffect(accounts) {
+        if (selectedAccountId == null || accounts.none { it.account.id == selectedAccountId }) {
+            selectedAccountId = accounts.firstOrNull { it.account.isDefault }?.account?.id
+                ?: accounts.firstOrNull()?.account?.id
+        }
+    }
 
     LaunchedEffect(preselectedCustomerId, activeCustomers) {
         if (preselectedCustomerId > 0L) {
@@ -1083,6 +1165,30 @@ fun VouchersScreen(
                         }, if (strings.isArabic) "ربط بعميل (اختياري)" else "Link Customer (Optional)")
                         OutlinedTextField(partyName, { partyName = it }, label = { Text(if (strings.isArabic) "اسم الجهة / المستفيد *" else "Party Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(amountText, { amountText = it }, label = { Text("${strings.amount} *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Text(strings.paymentMethod, style = MaterialTheme.typography.labelLarge)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PaymentMethod.entries.forEach { pm ->
+                                FilterChip(
+                                    selected = method == pm,
+                                    onClick = { method = pm },
+                                    label = { Text(pm.name) },
+                                    modifier = Modifier.testTag("voucher_method_${pm.name.lowercase()}")
+                                )
+                            }
+                        }
+                        if (accounts.isNotEmpty()) {
+                            Text(strings.accounts, style = MaterialTheme.typography.labelLarge)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                accounts.forEach { acc ->
+                                    FilterChip(
+                                        selected = selectedAccountId == acc.account.id,
+                                        onClick = { selectedAccountId = acc.account.id },
+                                        label = { Text(acc.account.name) },
+                                        modifier = Modifier.testTag("voucher_account_${acc.account.id}")
+                                    )
+                                }
+                            }
+                        }
                         OutlinedTextField(description, { description = it }, label = { Text(strings.description) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(notes, { notes = it }, label = { Text(strings.notes) }, modifier = Modifier.fillMaxWidth())
                         PrimaryActionButton(
@@ -1171,10 +1277,20 @@ fun AccountsScreen(vm: MainViewModel) {
     var accountNum by remember { mutableStateOf("") }
 
     var showTransferDialog by remember { mutableStateOf(false) }
-    var fromAccId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
-    var toAccId by remember(accounts) { mutableStateOf(accounts.getOrNull(1)?.account?.id) }
+    var fromAccId by remember { mutableStateOf<Long?>(null) }
+    var toAccId by remember { mutableStateOf<Long?>(null) }
     var transferAmtText by remember { mutableStateOf("") }
     var transferNotes by remember { mutableStateOf("") }
+
+    LaunchedEffect(accounts) {
+        if (fromAccId == null || accounts.none { it.account.id == fromAccId }) {
+            fromAccId = accounts.firstOrNull()?.account?.id
+        }
+        if (toAccId == null || accounts.none { it.account.id == toAccId }) {
+            toAccId = accounts.firstOrNull { it.account.id != fromAccId }?.account?.id
+                ?: accounts.getOrNull(1)?.account?.id
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),

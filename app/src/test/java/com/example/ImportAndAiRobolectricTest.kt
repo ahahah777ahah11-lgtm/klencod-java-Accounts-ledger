@@ -267,4 +267,74 @@ class ImportAndAiRobolectricTest {
         assertEquals(3, report.importedTransactions)
         assertEquals(750.0, repo.computeCurrentBalanceInternal(existingId), 0.01) // 1000 - 250 payment
     }
+
+    @Test
+    fun `currency preservation, reference id guard, nested json discovery, and pdf manual review gate work end-to-end`(): Unit = runBlocking {
+        // 1. Nested JSON object wrapping arrays
+        val nestedJson = """
+            {
+              "meta": {"version": 2},
+              "payload": {
+                "ledger": {
+                  "entries": [
+                    {"customer_name": "Yusuf Trade", "phone": "0507771122", "amount": "200", "currency": "USD", "transaction_type": "DEBT", "reference_number": "INV-9001"},
+                    {"customer_name": "Bad Amount Row", "phone": "0507771133", "amount": "#10055", "currency": "YER", "transaction_type": "DEBT"}
+                  ]
+                }
+              }
+            }
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val parsed = tabularCodec.parseJson(nestedJson, "nested_accounts.json").getOrThrow()
+        assertEquals(2, parsed.rows.size)
+        val map = importEngine.autoMapColumns(parsed.columns)
+        val jsonPreview = importEngine.buildPreview(
+            fileName = parsed.fileName,
+            fileType = parsed.fileType,
+            availableTables = parsed.availableSections,
+            selectedTable = parsed.selectedSection,
+            columns = parsed.columns,
+            rawRows = parsed.rows,
+            columnMapping = map,
+            sourceFileSha256 = parsed.fileSha256
+        )
+        assertEquals(1, jsonPreview.validCount)
+        assertEquals(1, jsonPreview.invalidCount)
+        assertEquals("USD", jsonPreview.parsedRows[0].currencyCode)
+        assertTrue(jsonPreview.parsedRows[1].validationError.contains("Reference ID", ignoreCase = true))
+
+        val rep = importEngine.executeImport(jsonPreview, "SAR", DuplicateAction.SKIP)
+        assertTrue(rep.success)
+        val yusufTx = repo.allTransactionsFlow.let {
+            db.accountingDao().getAllTransactionsOnce()
+        }.firstOrNull { it.referenceNumber == "INV-9001" }
+        assertNotNull(yusufTx)
+        assertEquals("USD", yusufTx?.currencyCode)
+
+        // 2. PDF manual review flagging & inline row edit
+        val pdfPreview = importEngine.buildPreview(
+            fileName = "scan.pdf",
+            fileType = "PDF",
+            availableTables = emptyList(),
+            selectedTable = "PDF_TEXT",
+            columns = listOf("customer_name", "phone", "amount"),
+            rawRows = listOf(mapOf("customer_name" to "PDF Client", "phone" to "0551122334", "amount" to "320")),
+            columnMapping = mapOf(
+                ImportFieldKeys.CUSTOMER_NAME to "customer_name",
+                ImportFieldKeys.PHONE to "phone",
+                ImportFieldKeys.AMOUNT to "amount"
+            )
+        )
+        assertEquals(1, pdfPreview.manualReviewCount)
+        assertTrue(pdfPreview.parsedRows.first().requiresManualReview)
+        val validator = com.example.importexport.DatabaseSchemaValidator(db)
+        val blocked = validator.validateBeforeMerge(pdfPreview, allowUneditedPdfReview = false)
+        assertFalse(blocked.isSafeToMerge)
+
+        val edited = importEngine.updatePreviewRow(
+            pdfPreview,
+            pdfPreview.parsedRows.first().copy(amount = 350.0, currencyCode = "YER")
+        )
+        assertEquals(0, edited.manualReviewCount)
+        assertTrue(validator.validateBeforeMerge(edited, allowUneditedPdfReview = false).isSafeToMerge)
+    }
 }

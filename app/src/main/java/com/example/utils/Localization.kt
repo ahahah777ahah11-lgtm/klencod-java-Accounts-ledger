@@ -94,7 +94,21 @@ data class AppStrings(
     val cloudSync: String,
     val suppliers: String,
     val itemsExcelImport: String,
-    val enterItems: String
+    val enterItems: String,
+    val importModeAddNew: String,
+    val importModeReplaceBatch: String,
+    val selectBatchToReplace: String,
+    val importBatchesTitle: String,
+    val batchAuditsTab: String,
+    val deleteBatch: String,
+    val reviewPdfOcrWarning: String,
+    val confirmPdfReviewed: String,
+    val markAllReviewed: String,
+    val protectedRecordsWarning: String,
+    val keepProtectedReplaceRest: String,
+    val detachProtectedKeepAll: String,
+    val verifiedBackupReceipt: String,
+    val editPreviewRow: String
 )
 
 val ArabicStrings = AppStrings(
@@ -189,7 +203,21 @@ val ArabicStrings = AppStrings(
     cloudSync = "المزامنة السحابية و Drive",
     suppliers = "إدارة الموردين",
     itemsExcelImport = "استيراد الأصناف من Excel",
-    enterItems = "إدخال الأصناف"
+    enterItems = "إدخال الأصناف",
+    importModeAddNew = "إضافة جديدة (حفظ كل السجلات السابقة)",
+    importModeReplaceBatch = "استبدال دفعة استيراد محددة",
+    selectBatchToReplace = "اختر دفعة الاستيراد المراد استبدالها",
+    importBatchesTitle = "دفعات الاستيراد المسجلة",
+    batchAuditsTab = "تدقيق الدفعات",
+    deleteBatch = "حذف الدفعة",
+    reviewPdfOcrWarning = "مراجعة يدوية مطلوبة لبيانات PDF / OCR قبل التأكيد",
+    confirmPdfReviewed = "أؤكد مراجعة البيانات المستخرجة من PDF / OCR",
+    markAllReviewed = "اعتماد مراجعة الكل",
+    protectedRecordsWarning = "سجلات محمية أو مشتركة مكتشفة",
+    keepProtectedReplaceRest = "الاحتفاظ بالمحمية وتنفيذ الباقي",
+    detachProtectedKeepAll = "فك الارتباط والاحتفاظ بجميع السجلات",
+    verifiedBackupReceipt = "نسخة احتياطية موثقة قبل التنفيذ",
+    editPreviewRow = "تعديل صف المعاينة"
 )
 
 val EnglishStrings = AppStrings(
@@ -284,7 +312,21 @@ val EnglishStrings = AppStrings(
     cloudSync = "Cloud Sync & Drive",
     suppliers = "Suppliers",
     itemsExcelImport = "Import Items (Excel)",
-    enterItems = "Enter Items"
+    enterItems = "Enter Items",
+    importModeAddNew = "Add New (Preserve All Prior)",
+    importModeReplaceBatch = "Replace Selected Batch",
+    selectBatchToReplace = "Select Import Batch to Replace",
+    importBatchesTitle = "Recorded Import Batches",
+    batchAuditsTab = "Batch Audits",
+    deleteBatch = "Delete Batch",
+    reviewPdfOcrWarning = "Manual review required for PDF / OCR rows before import",
+    confirmPdfReviewed = "I confirm PDF / OCR extracted rows were reviewed",
+    markAllReviewed = "Mark All Reviewed",
+    protectedRecordsWarning = "Protected or Shared Records Detected",
+    keepProtectedReplaceRest = "Keep Protected & Process Rest",
+    detachProtectedKeepAll = "Detach & Keep All Records",
+    verifiedBackupReceipt = "Verified Pre-Operation Backup",
+    editPreviewRow = "Edit Preview Row"
 )
 
 val LocalAppStrings = staticCompositionLocalOf { ArabicStrings }

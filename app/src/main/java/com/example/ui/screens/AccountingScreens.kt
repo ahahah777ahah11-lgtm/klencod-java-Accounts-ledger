@@ -41,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +96,14 @@ fun RecordDebtScreen(
     var dueDateMillis by remember { mutableStateOf<Long?>(null) }
     var description by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
-    var selectedAccountId by remember { mutableStateOf(accounts.firstOrNull()?.account?.id) }
+    var selectedAccountId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(accounts) {
+        if (selectedAccountId == null || accounts.none { it.account.id == selectedAccountId }) {
+            selectedAccountId = accounts.firstOrNull { it.account.isDefault }?.account?.id
+                ?: accounts.firstOrNull()?.account?.id
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -131,6 +139,21 @@ fun RecordDebtScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("debt_description_input")
                     )
+                    if (accounts.isNotEmpty()) {
+                        Text(strings.accounts, style = MaterialTheme.typography.labelLarge)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            accounts.forEach { acc ->
+                                FilterChip(
+                                    selected = selectedAccountId == acc.account.id,
+                                    onClick = { selectedAccountId = acc.account.id },
+                                    label = { Text(acc.account.name) }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = notes,
                         onValueChange = { notes = it },
@@ -180,8 +203,15 @@ fun RecordPaymentScreen(
     var refNum by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var issueReceiptBond by remember { mutableStateOf(true) }
-    var selectedAccountId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.account?.id) }
+    var selectedAccountId by remember { mutableStateOf<Long?>(null) }
     val selectedSummary = activeCustomers.firstOrNull { it.customer.id == selectedCustomerId }
+
+    LaunchedEffect(accounts) {
+        if (selectedAccountId == null || accounts.none { it.account.id == selectedAccountId }) {
+            selectedAccountId = accounts.firstOrNull { it.account.isDefault }?.account?.id
+                ?: accounts.firstOrNull()?.account?.id
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -532,31 +562,31 @@ fun RemindersCenterScreen(
 
     var tab by remember { mutableStateOf("UPCOMING") } // UPCOMING, OVERDUE, HISTORY, CONFIG
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var daysBeforeText by remember(settings) { mutableStateOf(settings.reminderDaysBeforeDue.toString()) }
-    var sendHourText by remember(settings) { mutableStateOf(settings.reminderHourOfDay.toString()) }
-    var maxCountText by remember(settings) { mutableStateOf(settings.maxReminderCount.toString()) }
-    var pendingBulkTargets by remember { mutableStateOf<List<Pair<com.example.models.CustomerSummary, String>>?>(null) }
-    var pendingSingleReminder by remember { mutableStateOf<Triple<com.example.models.CustomerSummary, ReminderPhase, String>?>(null) }
+    var daysBeforeText by remember { mutableStateOf(settings.reminderDaysBeforeDue.toString()) }
+    var sendHourText by remember { mutableStateOf(settings.reminderHourOfDay.toString()) }
+    var maxCountText by remember { mutableStateOf(settings.maxReminderCount.toString()) }
+    var lastSyncedReminderSettings by remember { mutableStateOf<com.example.models.SettingsEntity?>(null) }
 
-    val smsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val bulk = pendingBulkTargets
-        val single = pendingSingleReminder
-        pendingBulkTargets = null
-        pendingSingleReminder = null
-        if (granted) {
-            if (bulk != null) {
-                vm.sendBulkDirectSms(bulk, markAsReminder = true)
-            } else if (single != null) {
-                val (cs, phase, tpl) = single
-                val msg = SmsTemplateEngine.renderMessage(tpl, cs, settings, currency)
-                vm.sendSmsToCustomer(cs, msg, SmsMethod.DIRECT_SMS, markAsReminder = true, reminderPhase = phase, templateToRenderFresh = tpl)
-            }
+    LaunchedEffect(settings) {
+        val prev = lastSyncedReminderSettings
+        if (prev == null) {
+            daysBeforeText = settings.reminderDaysBeforeDue.toString()
+            sendHourText = settings.reminderHourOfDay.toString()
+            maxCountText = settings.maxReminderCount.toString()
         } else {
-            vm.postMessage(if (strings.isArabic) "صلاحية SEND_SMS مطلوبة للإرسال المباشر" else "SEND_SMS permission required for direct SMS")
+            if (settings.reminderDaysBeforeDue != prev.reminderDaysBeforeDue) {
+                daysBeforeText = settings.reminderDaysBeforeDue.toString()
+            }
+            if (settings.reminderHourOfDay != prev.reminderHourOfDay) {
+                sendHourText = settings.reminderHourOfDay.toString()
+            }
+            if (settings.maxReminderCount != prev.maxReminderCount) {
+                maxCountText = settings.maxReminderCount.toString()
+            }
         }
+        lastSyncedReminderSettings = settings
     }
+    // Compliant reminder dispatch: always opens Messaging App (ACTION_SENDTO) or WhatsApp for user confirmation
 
     val customerMap = customers.associateBy { it.customer.id }
     val filteredEvaluations = remember(evaluations, tab) {
@@ -615,13 +645,7 @@ fun RemindersCenterScreen(
                             if (targets.isEmpty()) {
                                 vm.postMessage(if (strings.isArabic) "اختر عملاء مؤهلين" else "Select eligible customers")
                             } else {
-                                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
-                                if (granted) {
-                                    vm.sendBulkDirectSms(targets, markAsReminder = true)
-                                } else {
-                                    pendingBulkTargets = targets
-                                    smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
-                                }
+                                vm.sendBulkDirectSms(targets, markAsReminder = true)
                             }
                         },
                         modifier = Modifier.weight(1f)
@@ -732,17 +756,8 @@ fun RemindersCenterScreen(
                                         val tpl = phaseTemplate?.body ?: "مرحبًا {اسم_العميل}، رصيدك المستحق هو {الرصيد}."
                                         val msg = SmsTemplateEngine.renderMessage(tpl, cs, settings, currency)
                                         val method = runCatching { SmsMethod.valueOf(settings.defaultSmsMethod) }.getOrDefault(SmsMethod.INTENT_APP)
-                                        if (method == SmsMethod.DIRECT_SMS) {
-                                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
-                                            if (granted) {
-                                                vm.sendSmsToCustomer(cs, msg, method, markAsReminder = true, reminderPhase = ev.phase, templateToRenderFresh = tpl)
-                                            } else {
-                                                pendingSingleReminder = Triple(cs, ev.phase, tpl)
-                                                smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
-                                            }
-                                        } else {
-                                            vm.sendSmsToCustomer(cs, msg, method, markAsReminder = true, reminderPhase = ev.phase, templateToRenderFresh = tpl)
-                                        }
+                                        val safeMethod = if (method == SmsMethod.WHATSAPP) SmsMethod.WHATSAPP else SmsMethod.INTENT_APP
+                                        vm.sendSmsToCustomer(cs, msg, safeMethod, markAsReminder = true, reminderPhase = ev.phase, templateToRenderFresh = tpl)
                                     }
                                 ) {
                                     Icon(Icons.Default.Sms, null)

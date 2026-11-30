@@ -49,6 +49,18 @@ interface CustomerDao {
     @Query("SELECT * FROM customers WHERE importSourceKey = :sourceKey ORDER BY id ASC")
     suspend fun getCustomersByImportSource(sourceKey: String): List<CustomerEntity>
 
+    @Query("SELECT * FROM customers WHERE importBatchId = :batchId ORDER BY id ASC")
+    suspend fun getCustomersByImportBatch(batchId: String): List<CustomerEntity>
+
+    @Query("UPDATE customers SET isManuallyModified = 1, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun markCustomerManuallyModified(id: Long, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE customers SET importBatchId = :batchId, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun updateCustomerImportBatch(id: Long, batchId: String, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE customers SET importBatchId = '' WHERE id = :id")
+    suspend fun clearBatchOnCustomer(id: Long)
+
     @Query("DELETE FROM customers WHERE id = :id")
     suspend fun deleteCustomerById(id: Long)
 

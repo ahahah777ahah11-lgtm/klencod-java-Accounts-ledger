@@ -253,6 +253,21 @@ interface OperationsDao {
     @Query("SELECT COUNT(*) FROM vouchers WHERE customerId = :customerId")
     suspend fun countVouchersForCustomer(customerId: Long): Int
 
+    @Query("SELECT COUNT(*) FROM transfers WHERE linkedCustomerId = :customerId")
+    suspend fun countTransfersForCustomer(customerId: Long): Int
+
+    @Query("SELECT * FROM products WHERE importBatchId = :batchId ORDER BY id ASC")
+    suspend fun getProductsByImportBatch(batchId: String): List<ProductEntity>
+
+    @Query("SELECT COUNT(*) FROM inventory_movements WHERE productId = :productId")
+    suspend fun countInventoryMovementsForProduct(productId: Long): Int
+
+    @Query("UPDATE products SET isManuallyModified = 1, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun markProductManuallyModified(id: Long, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE products SET importBatchId = '' WHERE id = :id")
+    suspend fun clearBatchOnProduct(id: Long)
+
     // Cleanup for restore
     @Query("DELETE FROM transfers") suspend fun deleteAllTransfers()
     @Query("DELETE FROM accounts") suspend fun deleteAllAccounts()

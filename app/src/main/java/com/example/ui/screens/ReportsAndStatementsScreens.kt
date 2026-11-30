@@ -29,6 +29,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -400,8 +401,16 @@ fun AccountStatementScreen(
     val allTx by vm.allTransactions.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
 
-    var selectedCustomerId by remember(preselectedCustomerId, customers) {
-        mutableStateOf(preselectedCustomerId?.takeIf { it > 0 } ?: customers.firstOrNull()?.customer?.id)
+    var selectedCustomerId by remember(preselectedCustomerId) {
+        mutableStateOf(preselectedCustomerId?.takeIf { it > 0 })
+    }
+    LaunchedEffect(preselectedCustomerId, customers) {
+        val explicitId = preselectedCustomerId?.takeIf { it > 0 }
+        if (explicitId != null) {
+            if (selectedCustomerId == null) selectedCustomerId = explicitId
+        } else if (selectedCustomerId == null || customers.none { it.customer.id == selectedCustomerId }) {
+            selectedCustomerId = customers.firstOrNull()?.customer?.id
+        }
     }
     var fromMillis by remember { mutableStateOf<Long?>(null) }
     var toMillis by remember { mutableStateOf<Long?>(null) }

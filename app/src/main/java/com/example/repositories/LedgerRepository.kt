@@ -18,7 +18,10 @@ import com.example.models.CustomerSummary
 import com.example.models.DashboardMetrics
 import com.example.models.DebtEntity
 import com.example.models.ExpenseIncomeEntity
+import com.example.models.ImportBatchAuditEntity
+import com.example.models.ImportBatchEntity
 import com.example.models.ImportHistoryEntity
+import com.example.models.ImportMode
 import com.example.models.InventoryMovementEntity
 import com.example.models.InvoiceEntity
 import com.example.models.InvoiceLineItem
@@ -100,6 +103,8 @@ class LedgerRepository(private val db: AppDatabase) {
     val auditLogsFlow: Flow<List<AuditLogEntity>> = accountingDao.observeAuditLogs()
     val backupHistoryFlow: Flow<List<BackupHistoryEntity>> = systemDao.observeBackupHistory()
     val importHistoryFlow: Flow<List<ImportHistoryEntity>> = systemDao.observeImportHistory()
+    val importBatchesFlow: Flow<List<ImportBatchEntity>> = systemDao.observeImportBatches()
+    val importBatchAuditsFlow: Flow<List<ImportBatchAuditEntity>> = systemDao.observeImportBatchAudits()
     val notificationsFlow: Flow<List<NotificationItemEntity>> = systemDao.observeNotifications()
     val unreadNotificationCountFlow: Flow<Int> = systemDao.observeUnreadNotificationCount()
     val notificationPreferencesFlow: Flow<List<NotificationPreferenceEntity>> = systemDao.observeNotificationPreferences()
@@ -521,6 +526,7 @@ class LedgerRepository(private val db: AppDatabase) {
                         fullName = cleanName,
                         phone = normalizedPhone,
                         altPhone = Formatters.normalizePhone(customer.altPhone),
+                        isManuallyModified = true,
                         updatedAtMillis = System.currentTimeMillis()
                     )
                 )
@@ -544,6 +550,7 @@ class LedgerRepository(private val db: AppDatabase) {
         val status = if (archived) CustomerStatus.ARCHIVED.name else CustomerStatus.ACTIVE.name
         db.withTransaction {
             customerDao.updateStatus(customerId, status)
+            customerDao.markCustomerManuallyModified(customerId)
             accountingDao.insertAuditLog(
                 AuditLogEntity(
                     actionType = if (archived) "CUSTOMER_ARCHIVED" else "CUSTOMER_RESTORED",
@@ -579,6 +586,7 @@ class LedgerRepository(private val db: AppDatabase) {
                 if (dup > 0 && referenceNumber.isBlank()) {
                     throw IllegalStateException("Duplicate debt entry detected within the last minute")
                 }
+                val effectiveAccountId = accountId ?: opsDao.getAllAccountsOnce().firstOrNull { it.isDefault }?.id
                 val id = insertDebtInternal(
                     customerId = customerId,
                     amount = amount,
@@ -587,7 +595,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     description = description,
                     notes = notes,
                     currencyCode = currencyCode,
-                    accountId = accountId,
+                    accountId = effectiveAccountId,
                     referenceNumber = referenceNumber,
                     invoiceId = invoiceId
                 )
@@ -955,7 +963,7 @@ class LedgerRepository(private val db: AppDatabase) {
                 notes = product.notes.trim(),
                 updatedAtMillis = System.currentTimeMillis()
             )
-            if (cleaned.id == 0L) {
+            val savedId = if (cleaned.id == 0L) {
                 val newId = opsDao.insertProduct(cleaned)
                 if (cleaned.stockQuantity > 0.0) {
                     opsDao.insertInventoryMovement(
@@ -970,9 +978,10 @@ class LedgerRepository(private val db: AppDatabase) {
                 }
                 newId
             } else {
-                opsDao.updateProduct(cleaned)
+                opsDao.updateProduct(cleaned.copy(isManuallyModified = true))
                 cleaned.id
             }
+            savedId
         }
     }
 
@@ -986,14 +995,21 @@ class LedgerRepository(private val db: AppDatabase) {
         preview: ItemsImportPreview,
         duplicateAction: DuplicateAction,
         defaultSupplierId: Long? = null,
-        autoCreateSuppliers: Boolean = true
+        autoCreateSuppliers: Boolean = true,
+        importMode: ImportMode = ImportMode.ADD_NEW,
+        targetReplaceBatchId: String? = null,
+        backupReference: String = "",
+        fileSha256: String = ""
     ): ItemsImportReport {
         var imported = 0
         var updated = 0
         var skippedDup = 0
         var invalid = 0
         var createdSuppliers = 0
+        var deletedPrior = 0
+        var preservedPrior = 0
         val errors = mutableListOf<String>()
+        val newBatchId = "ITEMS-${System.currentTimeMillis()}-${(1000..9999).random()}"
 
         db.withTransaction {
             val defaultSupplier = defaultSupplierId?.let { opsDao.getSupplierById(it) }
@@ -1028,11 +1044,29 @@ class LedgerRepository(private val db: AppDatabase) {
                 return newId to clean
             }
 
-            val sourceKey = preview.fileName.trim().lowercase().takeIf { it.isNotBlank() }?.let {
-                "ITEMS_${preview.fileType.trim().uppercase().ifBlank { "TABULAR" }}:$it"
-            }.orEmpty()
-            if (sourceKey.isNotBlank() && preview.parsedRows.any { it.isValid }) {
-                opsDao.deleteProductsByImportSource(sourceKey)
+            if (importMode == ImportMode.REPLACE_BATCH && !targetReplaceBatchId.isNullOrBlank() && preview.parsedRows.any { it.isValid }) {
+                val batchProducts = opsDao.getProductsByImportBatch(targetReplaceBatchId)
+                for (p in batchProducts) {
+                    val movCount = opsDao.countInventoryMovementsForProduct(p.id)
+                    val shouldPreserve = p.isManuallyModified || movCount > 1
+                    if (shouldPreserve) {
+                        opsDao.clearBatchOnProduct(p.id)
+                        preservedPrior++
+                    } else {
+                        opsDao.deleteProduct(p)
+                        deletedPrior++
+                    }
+                }
+                systemDao.getImportBatchByBatchId(targetReplaceBatchId)?.let { oldBatch ->
+                    systemDao.updateImportBatch(
+                        oldBatch.copy(
+                            status = if (preservedPrior > 0) "PARTIALLY_DELETED" else "REPLACED",
+                            deletedCount = oldBatch.deletedCount + deletedPrior,
+                            preservedCount = preservedPrior,
+                            deletedAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                }
             }
 
             val existingSkuMap = opsDao.getAllProductsOnce()
@@ -1059,6 +1093,9 @@ class LedgerRepository(private val db: AppDatabase) {
 
                 val (supId, supName) = resolveSupplier(row.supplierName)
                 val now = System.currentTimeMillis()
+                val sourceKey = preview.fileName.trim().lowercase().takeIf { it.isNotBlank() }?.let {
+                    "ITEMS_${preview.fileType.trim().uppercase().ifBlank { "TABULAR" }}:$it"
+                }.orEmpty()
 
                 if (matched != null && duplicateAction == DuplicateAction.UPDATE_EXISTING) {
                     val updatedEntity = matched.copy(
@@ -1094,7 +1131,8 @@ class LedgerRepository(private val db: AppDatabase) {
                         supplierName = supName,
                         notes = row.notes,
                         updatedAtMillis = now,
-                        importSourceKey = sourceKey
+                        importSourceKey = sourceKey,
+                        importBatchId = newBatchId
                     )
                     val newId = opsDao.insertProduct(newEntity)
                     val saved = newEntity.copy(id = newId)
@@ -1115,6 +1153,43 @@ class LedgerRepository(private val db: AppDatabase) {
                 }
             }
 
+            systemDao.insertImportBatch(
+                ImportBatchEntity(
+                    batchId = newBatchId,
+                    fileName = preview.fileName,
+                    fileFormat = "ITEMS_${preview.fileType}",
+                    fileSha256 = fileSha256,
+                    operationMode = importMode.name,
+                    replacedBatchId = targetReplaceBatchId.orEmpty(),
+                    totalDetected = preview.parsedRows.size,
+                    insertedCount = imported,
+                    updatedCount = updated,
+                    skippedDuplicates = skippedDup,
+                    invalidCount = invalid,
+                    replacedCount = deletedPrior,
+                    deletedCount = deletedPrior,
+                    preservedCount = preservedPrior,
+                    status = if (imported > 0 || updated > 0) "ACTIVE" else "FAILED",
+                    backupReference = backupReference
+                )
+            )
+            systemDao.insertImportBatchAudit(
+                ImportBatchAuditEntity(
+                    batchId = newBatchId,
+                    sourceFileName = preview.fileName,
+                    operationType = if (importMode == ImportMode.REPLACE_BATCH) "REPLACE" else "ADD",
+                    insertedCount = imported,
+                    updatedCount = updated,
+                    skippedCount = skippedDup,
+                    deletedCount = deletedPrior,
+                    preservedCount = preservedPrior,
+                    failedCount = invalid,
+                    errorDetails = errors.take(10).joinToString("\n"),
+                    userConfirmed = true,
+                    backupReference = backupReference,
+                    details = "Products import (${importMode.name})"
+                )
+            )
             systemDao.insertImportHistory(
                 ImportHistoryEntity(
                     fileName = preview.fileName,
@@ -1132,7 +1207,7 @@ class LedgerRepository(private val db: AppDatabase) {
                 AuditLogEntity(
                     actionType = "ITEMS_EXCEL_IMPORT",
                     entityType = "PRODUCT",
-                    summary = "Imported $imported items, updated $updated items, created $createdSuppliers suppliers from ${preview.fileName}"
+                    summary = "Batch $newBatchId: imported $imported items, updated $updated items, deletedPrior=$deletedPrior, preserved=$preservedPrior from ${preview.fileName}"
                 )
             )
         }
@@ -1168,7 +1243,13 @@ class LedgerRepository(private val db: AppDatabase) {
                     "OUT" -> max(0.0, product.stockQuantity - quantity)
                     else -> quantity
                 }
-                opsDao.updateProduct(product.copy(stockQuantity = newQty, updatedAtMillis = System.currentTimeMillis()))
+                opsDao.updateProduct(
+                    product.copy(
+                        stockQuantity = newQty,
+                        isManuallyModified = true,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                )
                 opsDao.insertInventoryMovement(
                     InventoryMovementEntity(
                         productId = productId,
@@ -2109,7 +2190,8 @@ class LedgerRepository(private val db: AppDatabase) {
                                     amount = newAmount,
                                     dateMillis = newDateMillis,
                                     description = newDescription,
-                                    notes = newNotes
+                                    notes = newNotes,
+                                    isManuallyModified = true
                                 )
                             )
                         }
@@ -2120,7 +2202,8 @@ class LedgerRepository(private val db: AppDatabase) {
                                 p.copy(
                                     amount = newAmount,
                                     dateMillis = newDateMillis,
-                                    notes = newNotes
+                                    notes = newNotes,
+                                    isManuallyModified = true
                                 )
                             )
                         }
@@ -2132,7 +2215,8 @@ class LedgerRepository(private val db: AppDatabase) {
                                     amount = newAmount,
                                     dateMillis = newDateMillis,
                                     sourceDescription = newDescription,
-                                    notes = newNotes
+                                    notes = newNotes,
+                                    isManuallyModified = true
                                 )
                             )
                         }
@@ -2144,7 +2228,8 @@ class LedgerRepository(private val db: AppDatabase) {
                                     amount = newAmount,
                                     dateMillis = newDateMillis,
                                     reason = newDescription,
-                                    notes = newNotes
+                                    notes = newNotes,
+                                    isManuallyModified = true
                                 )
                             )
                         }
@@ -2155,9 +2240,11 @@ class LedgerRepository(private val db: AppDatabase) {
                         amount = newAmount,
                         dateMillis = newDateMillis,
                         description = newDescription,
-                        notes = newNotes
+                        notes = newNotes,
+                        isManuallyModified = true
                     )
                 )
+                customerDao.markCustomerManuallyModified(tx.customerId)
                 recalculateCustomerRunningBalancesInternal(tx.customerId)
                 accountingDao.insertAuditLog(
                     AuditLogEntity(
@@ -2311,7 +2398,8 @@ class LedgerRepository(private val db: AppDatabase) {
         accountId: Long?,
         referenceNumber: String,
         invoiceId: Long?,
-        importSourceKey: String = ""
+        importSourceKey: String = "",
+        importBatchId: String = ""
     ): Long {
         val debtId = accountingDao.insertDebt(
             DebtEntity(
@@ -2325,7 +2413,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 notes = notes,
                 referenceNumber = referenceNumber,
                 invoiceId = invoiceId,
-                importSourceKey = importSourceKey
+                importSourceKey = importSourceKey,
+                importBatchId = importBatchId
             )
         )
         val prevBalance = computeCurrentBalanceInternal(customerId)
@@ -2343,7 +2432,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 description = description.ifBlank { "Debt" },
                 referenceNumber = referenceNumber,
                 notes = notes,
-                importSourceKey = importSourceKey
+                importSourceKey = importSourceKey,
+                importBatchId = importBatchId
             )
         )
         customerDao.updateLastTransactionDate(customerId, dateMillis)
@@ -2369,7 +2459,8 @@ class LedgerRepository(private val db: AppDatabase) {
         accountId: Long?,
         transferId: Long?,
         txType: TransactionType,
-        importSourceKey: String = ""
+        importSourceKey: String = "",
+        importBatchId: String = ""
     ): Long {
         val paymentId = accountingDao.insertPayment(
             PaymentEntity(
@@ -2382,7 +2473,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 referenceNumber = referenceNumber,
                 transferId = transferId,
                 notes = notes,
-                importSourceKey = importSourceKey
+                importSourceKey = importSourceKey,
+                importBatchId = importBatchId
             )
         )
         val prevBalance = computeCurrentBalanceInternal(customerId)
@@ -2400,7 +2492,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 description = "Payment ($paymentMethod)",
                 referenceNumber = referenceNumber,
                 notes = notes,
-                importSourceKey = importSourceKey
+                importSourceKey = importSourceKey,
+                importBatchId = importBatchId
             )
         )
         customerDao.updateLastTransactionDate(customerId, dateMillis)
@@ -2422,7 +2515,8 @@ class LedgerRepository(private val db: AppDatabase) {
         dateMillis: Long,
         sourceDescription: String,
         notes: String,
-        importSourceKey: String = ""
+        importSourceKey: String = "",
+        importBatchId: String = ""
     ): Long {
         val obId = accountingDao.insertOpeningBalance(
             OpeningBalanceEntity(
@@ -2432,7 +2526,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 dateMillis = dateMillis,
                 sourceDescription = sourceDescription,
                 notes = notes,
-                importSourceKey = importSourceKey
+                importSourceKey = importSourceKey,
+                importBatchId = importBatchId
             )
         )
         val prevBalance = computeCurrentBalanceInternal(customerId)
@@ -2448,7 +2543,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 dateMillis = dateMillis,
                 description = sourceDescription.ifBlank { "Opening Balance" },
                 notes = notes,
-                importSourceKey = importSourceKey
+                importSourceKey = importSourceKey,
+                importBatchId = importBatchId
             )
         )
         customerDao.updateLastTransactionDate(customerId, dateMillis)
@@ -2463,7 +2559,8 @@ class LedgerRepository(private val db: AppDatabase) {
         dateMillis: Long,
         reason: String,
         notes: String,
-        importSourceKey: String = ""
+        importSourceKey: String = "",
+        importBatchId: String = ""
     ): Long {
         val adjId = accountingDao.insertAdjustment(
             AdjustmentEntity(
@@ -2474,7 +2571,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 dateMillis = dateMillis,
                 reason = reason,
                 notes = notes,
-                importSourceKey = importSourceKey
+                importSourceKey = importSourceKey,
+                importBatchId = importBatchId
             )
         )
         val prevBalance = computeCurrentBalanceInternal(customerId)
@@ -2490,7 +2588,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 dateMillis = dateMillis,
                 description = reason.ifBlank { "Balance Adjustment" },
                 notes = notes,
-                importSourceKey = importSourceKey
+                importSourceKey = importSourceKey,
+                importBatchId = importBatchId
             )
         )
     }

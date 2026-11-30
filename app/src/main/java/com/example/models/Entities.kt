@@ -13,7 +13,8 @@ import kotlinx.serialization.Serializable
         Index(value = ["phone"]),
         Index(value = ["fullName"]),
         Index(value = ["status"]),
-        Index(value = ["importSourceKey"])
+        Index(value = ["importSourceKey"]),
+        Index(value = ["importBatchId"])
     ]
 )
 data class CustomerEntity(
@@ -33,7 +34,9 @@ data class CustomerEntity(
     val accountNumber: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
-    val importSourceKey: String = ""
+    val importSourceKey: String = "",
+    val importBatchId: String = "",
+    val isManuallyModified: Boolean = false
 )
 
 @Serializable
@@ -98,7 +101,12 @@ data class CurrencyEntity(
             onDelete = ForeignKey.RESTRICT
         )
     ],
-    indices = [Index(value = ["customerId"]), Index(value = ["dateMillis"]), Index(value = ["importSourceKey"])]
+    indices = [
+        Index(value = ["customerId"]),
+        Index(value = ["dateMillis"]),
+        Index(value = ["importSourceKey"]),
+        Index(value = ["importBatchId"])
+    ]
 )
 data class DebtEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -113,7 +121,9 @@ data class DebtEntity(
     val referenceNumber: String = "",
     val invoiceId: Long? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val importSourceKey: String = ""
+    val importSourceKey: String = "",
+    val importBatchId: String = "",
+    val isManuallyModified: Boolean = false
 )
 
 @Serializable
@@ -127,7 +137,12 @@ data class DebtEntity(
             onDelete = ForeignKey.RESTRICT
         )
     ],
-    indices = [Index(value = ["customerId"]), Index(value = ["dateMillis"]), Index(value = ["importSourceKey"])]
+    indices = [
+        Index(value = ["customerId"]),
+        Index(value = ["dateMillis"]),
+        Index(value = ["importSourceKey"]),
+        Index(value = ["importBatchId"])
+    ]
 )
 data class PaymentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -141,7 +156,9 @@ data class PaymentEntity(
     val transferId: Long? = null,
     val notes: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val importSourceKey: String = ""
+    val importSourceKey: String = "",
+    val importBatchId: String = "",
+    val isManuallyModified: Boolean = false
 )
 
 @Serializable
@@ -155,7 +172,11 @@ data class PaymentEntity(
             onDelete = ForeignKey.RESTRICT
         )
     ],
-    indices = [Index(value = ["customerId"]), Index(value = ["importSourceKey"])]
+    indices = [
+        Index(value = ["customerId"]),
+        Index(value = ["importSourceKey"]),
+        Index(value = ["importBatchId"])
+    ]
 )
 data class OpeningBalanceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -166,7 +187,9 @@ data class OpeningBalanceEntity(
     val sourceDescription: String = "",
     val notes: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val importSourceKey: String = ""
+    val importSourceKey: String = "",
+    val importBatchId: String = "",
+    val isManuallyModified: Boolean = false
 )
 
 @Serializable
@@ -180,7 +203,11 @@ data class OpeningBalanceEntity(
             onDelete = ForeignKey.RESTRICT
         )
     ],
-    indices = [Index(value = ["customerId"]), Index(value = ["importSourceKey"])]
+    indices = [
+        Index(value = ["customerId"]),
+        Index(value = ["importSourceKey"]),
+        Index(value = ["importBatchId"])
+    ]
 )
 data class AdjustmentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -192,7 +219,9 @@ data class AdjustmentEntity(
     val reason: String = "",
     val notes: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val importSourceKey: String = ""
+    val importSourceKey: String = "",
+    val importBatchId: String = "",
+    val isManuallyModified: Boolean = false
 )
 
 @Serializable
@@ -210,7 +239,8 @@ data class AdjustmentEntity(
         Index(value = ["customerId"]),
         Index(value = ["dateMillis"]),
         Index(value = ["type"]),
-        Index(value = ["importSourceKey"])
+        Index(value = ["importSourceKey"]),
+        Index(value = ["importBatchId"])
     ]
 )
 data class TransactionEntity(
@@ -227,7 +257,9 @@ data class TransactionEntity(
     val referenceNumber: String = "",
     val notes: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val importSourceKey: String = ""
+    val importSourceKey: String = "",
+    val importBatchId: String = "",
+    val isManuallyModified: Boolean = false
 )
 
 @Serializable
@@ -489,6 +521,65 @@ data class ImportHistoryEntity(
 
 @Serializable
 @Entity(
+    tableName = "import_batches",
+    indices = [
+        Index(value = ["batchId"], unique = true),
+        Index(value = ["importedAtMillis"]),
+        Index(value = ["status"])
+    ]
+)
+data class ImportBatchEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val batchId: String,
+    val fileName: String,
+    val fileFormat: String,
+    val fileSha256: String = "",
+    val importedAtMillis: Long = System.currentTimeMillis(),
+    val operationMode: String = "ADD_NEW", // ADD_NEW, REPLACE_BATCH
+    val replacedBatchId: String = "",
+    val totalDetected: Int = 0,
+    val insertedCount: Int = 0,
+    val updatedCount: Int = 0,
+    val skippedDuplicates: Int = 0,
+    val invalidCount: Int = 0,
+    val manualReviewCount: Int = 0,
+    val replacedCount: Int = 0,
+    val deletedCount: Int = 0,
+    val preservedCount: Int = 0,
+    val status: String = "ACTIVE", // ACTIVE, REPLACED, DELETED, PARTIALLY_DELETED, FAILED
+    val backupReference: String = "",
+    val notes: String = "",
+    val deletedAtMillis: Long? = null
+)
+
+@Serializable
+@Entity(
+    tableName = "import_batch_audits",
+    indices = [
+        Index(value = ["batchId"]),
+        Index(value = ["timestampMillis"])
+    ]
+)
+data class ImportBatchAuditEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val batchId: String,
+    val sourceFileName: String,
+    val operationType: String, // ADD, REPLACE, DELETE
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val insertedCount: Int = 0,
+    val updatedCount: Int = 0,
+    val skippedCount: Int = 0,
+    val deletedCount: Int = 0,
+    val preservedCount: Int = 0,
+    val failedCount: Int = 0,
+    val errorDetails: String = "",
+    val userConfirmed: Boolean = true,
+    val backupReference: String = "",
+    val details: String = ""
+)
+
+@Serializable
+@Entity(
     tableName = "suppliers",
     indices = [Index(value = ["name"]), Index(value = ["phone"])]
 )
@@ -510,7 +601,13 @@ data class SupplierEntity(
 @Serializable
 @Entity(
     tableName = "products",
-    indices = [Index(value = ["name"]), Index(value = ["sku"]), Index(value = ["supplierId"]), Index(value = ["importSourceKey"])]
+    indices = [
+        Index(value = ["name"]),
+        Index(value = ["sku"]),
+        Index(value = ["supplierId"]),
+        Index(value = ["importSourceKey"]),
+        Index(value = ["importBatchId"])
+    ]
 )
 data class ProductEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -527,7 +624,9 @@ data class ProductEntity(
     val supplierName: String = "",
     val notes: String = "",
     val updatedAtMillis: Long = System.currentTimeMillis(),
-    val importSourceKey: String = ""
+    val importSourceKey: String = "",
+    val importBatchId: String = "",
+    val isManuallyModified: Boolean = false
 )
 
 @Serializable

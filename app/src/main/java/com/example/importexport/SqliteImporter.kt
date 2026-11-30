@@ -19,7 +19,8 @@ data class SqliteInspection(
     val integrityMessage: String = "ok",
     val schemaVersion: Int = 0,
     val tableProfiles: List<SqliteTableProfile> = emptyList(),
-    val deletedPreviousFilesCount: Int = 0
+    val deletedPreviousFilesCount: Int = 0,
+    val fileSha256: String = ""
 ) {
     val customerTables: List<SqliteTableProfile> get() = tableProfiles.filter { it.role == SqliteTableRole.CUSTOMERS }
     val debtTables: List<SqliteTableProfile> get() = tableProfiles.filter { it.role == SqliteTableRole.DEBTS }
@@ -200,6 +201,7 @@ class SqliteImporter(private val context: Context) {
                     )
                 }
 
+                val fileHash = TabularCodec.sha256Hex(dbFile.readBytes())
                 Result.success(
                     SqliteInspection(
                         tempFile = dbFile,
@@ -209,7 +211,8 @@ class SqliteImporter(private val context: Context) {
                         integrityMessage = integrityMsg,
                         schemaVersion = schemaVersion,
                         tableProfiles = profiles,
-                        deletedPreviousFilesCount = deletedPreviousFilesCount
+                        deletedPreviousFilesCount = deletedPreviousFilesCount,
+                        fileSha256 = fileHash
                     )
                 )
             }
@@ -279,6 +282,7 @@ class SqliteImporter(private val context: Context) {
                 val dateCol = findBestCol(colNames, listOf("date", "date_millis", "created_at", "tx_date", "due_date", "التاريخ"))
                 val descCol = findBestCol(colNames, listOf("description", "desc", "details", "notes", "البيان", "الوصف", "ملاحظات"))
                 val refCol = findBestCol(colNames, listOf("reference", "ref", "reference_number", "receipt_no", "المرجع"))
+                val currCol = findBestCol(colNames, listOf("currency_code", "currency", "curr", "العملة"))
 
                 for (r in childRows) {
                     val fkVal = r[fkCol].orEmpty()
@@ -292,7 +296,8 @@ class SqliteImporter(private val context: Context) {
                             "transaction_type" to forcedType,
                             "date" to r[dateCol].orEmpty(),
                             "description" to r[descCol].orEmpty().ifBlank { "$forcedType (${profile.name})" },
-                            "reference_number" to r[refCol].orEmpty()
+                            "reference_number" to r[refCol].orEmpty(),
+                            "currency_code" to r[currCol].orEmpty()
                         )
                     )
                 }
@@ -310,6 +315,7 @@ class SqliteImporter(private val context: Context) {
                 val dateCol = findBestCol(colNames, listOf("date", "date_millis", "created_at", "التاريخ"))
                 val descCol = findBestCol(colNames, listOf("description", "notes", "البيان"))
                 val refCol = findBestCol(colNames, listOf("reference", "reference_number", "المرجع"))
+                val currCol = findBestCol(colNames, listOf("currency_code", "currency", "curr", "العملة"))
                 for (r in txRows) {
                     val (cName, cPhone) = custLookup[r[fkCol].orEmpty()] ?: ("" to "")
                     if (cName.isBlank()) continue
@@ -321,7 +327,8 @@ class SqliteImporter(private val context: Context) {
                             "transaction_type" to r[typeCol].orEmpty().ifBlank { "DEBT" },
                             "date" to r[dateCol].orEmpty(),
                             "description" to r[descCol].orEmpty(),
-                            "reference_number" to r[refCol].orEmpty()
+                            "reference_number" to r[refCol].orEmpty(),
+                            "currency_code" to r[currCol].orEmpty()
                         )
                     )
                 }

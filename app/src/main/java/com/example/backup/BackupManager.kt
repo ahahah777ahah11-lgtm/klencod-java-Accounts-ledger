@@ -38,7 +38,7 @@ class BackupManager(
         val systemDao = db.systemDao()
 
         val rawPayload = AppBackupPayload(
-            schemaVersion = 3,
+            schemaVersion = 4,
             exportedAtMillis = System.currentTimeMillis(),
             customers = customerDao.getAllCustomersOnce(),
             customerGroups = msgDao.getAllCustomerGroupsOnce(),
@@ -66,7 +66,9 @@ class BackupManager(
             expensesIncome = opsDao.getAllExpensesIncomeOnce(),
             categoryBudgets = opsDao.getAllCategoryBudgetsOnce(),
             recurringInvoices = opsDao.getAllRecurringInvoicesOnce(),
-            suppliers = opsDao.getAllSuppliersOnce()
+            suppliers = opsDao.getAllSuppliersOnce(),
+            importBatches = systemDao.getAllImportBatchesOnce(),
+            importBatchAudits = systemDao.getAllImportBatchAuditsOnce()
         )
         val checksum = computeChecksum(rawPayload)
         val signedPayload = rawPayload.copy(checksum = checksum)
@@ -193,6 +195,8 @@ class BackupManager(
                 accountingDao.deleteAllOpeningBalances()
                 accountingDao.deleteAllAdjustments()
                 accountingDao.deleteAllAuditLogs()
+                systemDao.deleteAllImportBatchAudits()
+                systemDao.deleteAllImportBatches()
                 opsDao.deleteAllInventoryMovements()
                 opsDao.deleteAllProducts()
                 opsDao.deleteAllSuppliers()
@@ -243,6 +247,12 @@ class BackupManager(
                 opsDao.insertAllExpensesIncomeReplace(payload.expensesIncome)
                 opsDao.insertAllCategoryBudgetsReplace(payload.categoryBudgets)
                 opsDao.insertAllRecurringInvoicesReplace(payload.recurringInvoices)
+                if (payload.importBatches.isNotEmpty()) {
+                    systemDao.insertAllImportBatchesReplace(payload.importBatches)
+                }
+                if (payload.importBatchAudits.isNotEmpty()) {
+                    systemDao.insertAllImportBatchAuditsReplace(payload.importBatchAudits)
+                }
 
                 AppDatabase.seedDefaults(db)
 
@@ -291,8 +301,124 @@ class BackupManager(
     }
 
     private fun computeChecksum(payload: AppBackupPayload): String {
-        val canonical = "${payload.schemaVersion}|${payload.exportedAtMillis}|${payload.customers.size}|${payload.transactions.size}|${payload.debts.size}|${payload.payments.size}|${payload.transfers.size}|${payload.invoices.size}"
+        val base = "${payload.schemaVersion}|${payload.exportedAtMillis}|${payload.customers.size}|${payload.transactions.size}|${payload.debts.size}|${payload.payments.size}|${payload.transfers.size}|${payload.invoices.size}"
+        val canonical = if (payload.schemaVersion >= 4) {
+            "$base|${payload.importBatches.size}|${payload.importBatchAudits.size}"
+        } else {
+            base
+        }
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    suspend fun createAndVerifyPreOperationBackup(operationLabel: String): Result<com.example.models.VerifiedBackupReceipt> {
+        var target: java.io.File? = null
+        return try {
+            val (jsonString, _) = buildBackupJson()
+            val expectedBytes = jsonString.toByteArray(Charsets.UTF_8)
+            val expectedSha256 = sha256Hex(expectedBytes)
+
+            val dir = java.io.File(context.filesDir, "pre_import_backups").apply { mkdirs() }
+            val safeLabel = operationLabel.lowercase(java.util.Locale.US)
+                .replace(Regex("[^a-z0-9_-]"), "_")
+                .take(24)
+                .ifBlank { "op" }
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US)
+                .format(java.util.Date())
+            val outFile = java.io.File(dir, "SmartLedger-pre-$safeLabel-$stamp.json")
+            target = outFile
+
+            outFile.outputStream().use { out ->
+                out.write(expectedBytes)
+                out.flush()
+                out.fd.sync()
+            }
+
+            val verification = verifyBackupFile(outFile, expectedSha256)
+                .getOrElse { throw it }
+
+            // Retain latest 30 pre-operation backups
+            dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(30)
+                ?.forEach { old -> old.delete() }
+
+            db.systemDao().insertBackupHistory(
+                BackupHistoryEntity(
+                    fileName = verification.fileName,
+                    fileUri = verification.absolutePath,
+                    action = "PRE_IMPORT_VERIFIED",
+                    customerCount = verification.customerCount,
+                    transactionCount = verification.transactionCount,
+                    status = "SUCCESS",
+                    message = "Verified SHA-256: ${verification.sha256.take(16)} (${verification.byteCount} B)"
+                )
+            )
+            Result.success(verification)
+        } catch (e: Exception) {
+            if (target != null && target.exists() && target.length() == 0L) {
+                target.delete()
+            }
+            db.systemDao().insertBackupHistory(
+                BackupHistoryEntity(
+                    fileName = target?.name ?: "pre-import-backup.json",
+                    fileUri = target?.absolutePath.orEmpty(),
+                    action = "PRE_IMPORT_FAILED",
+                    status = "FAILED",
+                    message = e.message ?: "Pre-import backup verification failed"
+                )
+            )
+            db.systemDao().insertTechnicalError(
+                TechnicalErrorLogEntity(
+                    source = "BackupManager.createAndVerifyPreOperationBackup",
+                    message = e.message ?: "Pre-import backup verification failed",
+                    stackTrace = e.stackTraceToString().take(1500)
+                )
+            )
+            Result.failure(e)
+        }
+    }
+
+    fun verifyBackupFile(
+        file: java.io.File,
+        expectedFileSha256: String? = null
+    ): Result<com.example.models.VerifiedBackupReceipt> {
+        return try {
+            if (!file.exists() || !file.isFile) {
+                return Result.failure(IllegalStateException("Backup file does not exist: ${file.name}"))
+            }
+            val bytes = file.readBytes()
+            if (bytes.isEmpty()) {
+                return Result.failure(IllegalStateException("Backup file is empty (0 bytes): ${file.name}"))
+            }
+            val actualSha256 = sha256Hex(bytes)
+            if (!expectedFileSha256.isNullOrBlank() && !actualSha256.equals(expectedFileSha256, ignoreCase = true)) {
+                return Result.failure(IllegalStateException("Backup file SHA-256 mismatch"))
+            }
+            val jsonText = bytes.toString(Charsets.UTF_8)
+            val preview = inspectBackupFromJson(jsonText, file.name).getOrElse { throw it }
+            if (!preview.isChecksumValid) {
+                return Result.failure(IllegalStateException("Backup payload checksum verification failed"))
+            }
+            Result.success(
+                com.example.models.VerifiedBackupReceipt(
+                    fileName = file.name,
+                    absolutePath = file.absolutePath,
+                    sha256 = actualSha256,
+                    byteCount = bytes.size.toLong(),
+                    createdAtMillis = preview.exportedAtMillis,
+                    customerCount = preview.customerCount,
+                    transactionCount = preview.transactionCount,
+                    verified = true
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it) }
     }
 

@@ -1,41 +1,49 @@
 package com.example.sms
 
-import android.Manifest
-import android.app.Activity
-import android.app.PendingIntent
 import android.app.role.RoleManager
-import android.content.BroadcastReceiver
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
-import android.telephony.SmsManager
-import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.example.dao.MessagingDao
 import com.example.models.SmsLogEntity
 import com.example.models.SmsLogStatus
 import com.example.models.SmsMethod
 import com.example.utils.Formatters
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 class SmsManagerService(
     private val context: Context,
     private val messagingDao: MessagingDao
 ) {
-    fun hasSendSmsPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.SEND_SMS
-        ) == PackageManager.PERMISSION_GRANTED
-    }
+    /**
+     * Direct silent SMS (SEND_SMS) is intentionally NOT requested in this application
+     * to comply with Google Play policy and protect users from unauthorized SMS charges.
+     */
+    fun hasSendSmsPermission(): Boolean = false
 
     fun hasTelephonySupport(): Boolean {
         return context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+    }
+
+    fun isWhatsAppInstalled(): Boolean = resolveInstalledWhatsAppPackage() != null
+
+    private fun resolveInstalledWhatsAppPackage(): String? {
+        val pm = context.packageManager
+        val candidates = listOf("com.whatsapp", "com.whatsapp.w4b")
+        return candidates.firstOrNull { pkg ->
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(pkg, 0)
+                }
+            }.isSuccess
+        }
     }
 
     fun isDefaultSmsApp(): Boolean {
@@ -52,8 +60,8 @@ class SmsManagerService(
     }
 
     /**
-     * Method 1: Opens the Android Messaging app prefilled with recipient and message body.
-     * Logs attempt as PREPARED_OPENED_APP (never falsely marks as DELIVERED).
+     * Method 1 (Compliant): Opens the device SMS app via ACTION_SENDTO (smsto:) with pre-filled recipient & text.
+     * Requires explicit user confirmation in the system Messaging app and zero SMS permissions.
      */
     suspend fun openMessagingApp(
         customerId: Long?,
@@ -104,21 +112,102 @@ class SmsManagerService(
             }
             context.startActivity(intent)
             Result.success(logId)
+        } catch (e: ActivityNotFoundException) {
+            messagingDao.updateSmsLogStatus(
+                logId,
+                SmsLogStatus.FAILED.name,
+                "No SMS messaging app installed on this device"
+            )
+            Result.failure(IllegalStateException("No SMS messaging app installed on this device", e))
         } catch (e: Exception) {
             messagingDao.updateSmsLogStatus(
                 logId,
                 SmsLogStatus.FAILED.name,
-                e.message ?: "No SMS app available"
+                e.message ?: "Unable to open Messaging app"
             )
             Result.failure(e)
         }
     }
 
     /**
-     * Method 2: Direct SMS sending via SmsManager when SEND_SMS is granted.
-     * Logs SENT_REQUESTED initially and only updates to DELIVERED/FAILED when
-     * the system PendingIntent broadcast confirms actual outcome.
+     * Method 2 (Compliant): Opens WhatsApp / WhatsApp Business with the prefilled customer balance or reminder message.
+     * Falls back to wa.me URI if direct package targeting isn't resolved, and handles missing app cleanly.
      */
+    suspend fun openWhatsApp(
+        customerId: Long?,
+        customerName: String,
+        phone: String,
+        message: String,
+        category: String = "GENERAL",
+        batchItemId: Long? = null
+    ): Result<Long> {
+        val cleanPhone = Formatters.normalizePhone(phone)
+        val digitsOnly = cleanPhone.filter { it.isDigit() }
+        if (!Formatters.isValidPhone(cleanPhone) || digitsOnly.length < 7) {
+            messagingDao.insertSmsLog(
+                SmsLogEntity(
+                    customerId = customerId,
+                    customerName = customerName,
+                    phoneNumber = phone,
+                    messageBody = message,
+                    method = SmsMethod.WHATSAPP.name,
+                    status = SmsLogStatus.SKIPPED_INVALID.name,
+                    errorMessage = "Invalid phone number for WhatsApp",
+                    direction = "OUTGOING",
+                    category = category,
+                    batchItemId = batchItemId
+                )
+            )
+            return Result.failure(IllegalArgumentException("Invalid phone number for WhatsApp: $phone"))
+        }
+
+        val logId = messagingDao.insertSmsLog(
+            SmsLogEntity(
+                customerId = customerId,
+                customerName = customerName,
+                phoneNumber = cleanPhone,
+                messageBody = message,
+                method = SmsMethod.WHATSAPP.name,
+                status = SmsLogStatus.PREPARED_OPENED_APP.name,
+                direction = "OUTGOING",
+                category = category,
+                batchItemId = batchItemId
+            )
+        )
+
+        val uri = buildWhatsAppUri(cleanPhone, message)
+        return try {
+            val installedPkg = resolveInstalledWhatsAppPackage()
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                if (installedPkg != null) {
+                    setPackage(installedPkg)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            Result.success(logId)
+        } catch (e: ActivityNotFoundException) {
+            messagingDao.updateSmsLogStatus(
+                logId,
+                SmsLogStatus.FAILED.name,
+                "WhatsApp is not installed or no browser available"
+            )
+            Result.failure(IllegalStateException("WhatsApp is not installed on this device", e))
+        } catch (e: Exception) {
+            messagingDao.updateSmsLogStatus(
+                logId,
+                SmsLogStatus.FAILED.name,
+                e.message ?: "Unable to launch WhatsApp"
+            )
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Disabled by policy: Direct silent SMS via SmsManager/SEND_SMS is prohibited.
+     * Kept solely for API binary compatibility and fails explicitly without sending carrier SMS.
+     */
+    @Deprecated("Direct SMS is disabled per user policy; use openMessagingApp or openWhatsApp")
     suspend fun sendDirectSms(
         customerId: Long?,
         customerName: String,
@@ -128,154 +217,32 @@ class SmsManagerService(
         batchItemId: Long? = null
     ): Result<Long> {
         val cleanPhone = Formatters.normalizePhone(phone)
-        if (!Formatters.isValidPhone(cleanPhone)) {
-            messagingDao.insertSmsLog(
-                SmsLogEntity(
-                    customerId = customerId,
-                    customerName = customerName,
-                    phoneNumber = phone,
-                    messageBody = message,
-                    method = SmsMethod.DIRECT_SMS.name,
-                    status = SmsLogStatus.SKIPPED_INVALID.name,
-                    errorMessage = "Invalid phone number",
-                    direction = "OUTGOING",
-                    category = category,
-                    batchItemId = batchItemId
-                )
-            )
-            return Result.failure(IllegalArgumentException("Invalid phone number"))
-        }
-
-        if (!hasSendSmsPermission()) {
-            val logId = messagingDao.insertSmsLog(
-                SmsLogEntity(
-                    customerId = customerId,
-                    customerName = customerName,
-                    phoneNumber = cleanPhone,
-                    messageBody = message,
-                    method = SmsMethod.DIRECT_SMS.name,
-                    status = SmsLogStatus.FAILED.name,
-                    errorMessage = "SEND_SMS permission not granted",
-                    direction = "OUTGOING",
-                    category = category,
-                    batchItemId = batchItemId
-                )
-            )
-            return Result.failure(SecurityException("SEND_SMS permission not granted (log=$logId)"))
-        }
-
         val logId = messagingDao.insertSmsLog(
             SmsLogEntity(
                 customerId = customerId,
                 customerName = customerName,
-                phoneNumber = cleanPhone,
+                phoneNumber = cleanPhone.ifBlank { phone },
                 messageBody = message,
                 method = SmsMethod.DIRECT_SMS.name,
-                status = SmsLogStatus.SENT_REQUESTED.name,
+                status = SmsLogStatus.FAILED.name,
+                errorMessage = "Direct silent SMS is disabled; use Messaging App (ACTION_SENDTO) or WhatsApp",
                 direction = "OUTGOING",
                 category = category,
                 batchItemId = batchItemId
             )
         )
-
-        return try {
-            val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(SmsManager::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                SmsManager.getDefault()
-            } ?: throw IllegalStateException("SmsManager unavailable on this device")
-
-            val sentAction = "com.example.SMS_SENT_$logId"
-            val deliveredAction = "com.example.SMS_DELIVERED_$logId"
-            val unregistered = java.util.concurrent.atomic.AtomicBoolean(false)
-            lateinit var receiver: BroadcastReceiver
-            fun unregisterSafely() {
-                if (unregistered.compareAndSet(false, true)) {
-                    try {
-                        context.applicationContext.unregisterReceiver(receiver)
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-
-            receiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context?, intent: Intent?) {
-                    val act = intent?.action ?: return
-                    val code = resultCode
-                    CoroutineScope(Dispatchers.IO).launch {
-                        when (act) {
-                            sentAction -> {
-                                if (code != Activity.RESULT_OK) {
-                                    messagingDao.updateSmsLogStatus(
-                                        logId,
-                                        SmsLogStatus.FAILED.name,
-                                        "SMS radio send failed (code=$code)"
-                                    )
-                                    unregisterSafely()
-                                }
-                            }
-                            deliveredAction -> {
-                                if (code == Activity.RESULT_OK) {
-                                    messagingDao.updateSmsLogStatus(logId, SmsLogStatus.DELIVERED.name, "")
-                                } else {
-                                    messagingDao.updateSmsLogStatus(
-                                        logId,
-                                        SmsLogStatus.FAILED.name,
-                                        "Delivery unconfirmed (code=$code)"
-                                    )
-                                }
-                                unregisterSafely()
-                            }
-                        }
-                    }
-                }
-            }
-
-            val filter = IntentFilter().apply {
-                addAction(sentAction)
-                addAction(deliveredAction)
-            }
-            ContextCompat.registerReceiver(
-                context.applicationContext,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
+        return Result.failure(
+            UnsupportedOperationException(
+                "Direct silent SMS is disabled (log=$logId); use Messaging App or WhatsApp."
             )
+        )
+    }
 
-            // Guarantee receiver cleanup if carrier never returns a delivery broadcast
-            CoroutineScope(Dispatchers.IO).launch {
-                kotlinx.coroutines.delay(90_000L)
-                unregisterSafely()
-            }
-
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            val sentIntent = Intent(sentAction).setPackage(context.packageName)
-            val deliveredIntent = Intent(deliveredAction).setPackage(context.packageName)
-            val sentPi = PendingIntent.getBroadcast(context, logId.toInt(), sentIntent, flags)
-            val deliveredPi = PendingIntent.getBroadcast(context, logId.toInt() + 100000, deliveredIntent, flags)
-
-            val parts = smsManager.divideMessage(message)
-            try {
-                if (parts.size > 1) {
-                    val sentList = ArrayList<PendingIntent>(parts.size).apply { repeat(parts.size) { add(sentPi) } }
-                    val delList = ArrayList<PendingIntent>(parts.size).apply { repeat(parts.size) { add(deliveredPi) } }
-                    smsManager.sendMultipartTextMessage(cleanPhone, null, parts, sentList, delList)
-                } else {
-                    smsManager.sendTextMessage(cleanPhone, null, message, sentPi, deliveredPi)
-                }
-            } catch (sendEx: Exception) {
-                unregisterSafely()
-                throw sendEx
-            }
-            Result.success(logId)
-        } catch (e: Exception) {
-            messagingDao.updateSmsLogStatus(
-                logId,
-                SmsLogStatus.FAILED.name,
-                e.message ?: "Direct SMS failed"
-            )
-            Result.failure(e)
+    companion object {
+        fun buildWhatsAppUri(phone: String, message: String): Uri {
+            val digits = Formatters.normalizePhone(phone).filter { it.isDigit() }
+            val encodedText = Uri.encode(message)
+            return "https://wa.me/$digits?text=$encodedText".toUri()
         }
     }
 }

@@ -83,88 +83,222 @@ fun PermissionsScreen(vm: MainViewModel) {
     val strings = LocalAppStrings.current
     val semantic = LocalLedgerColors.current
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val permState by vm.permissionUiState.collectAsStateWithLifecycle()
+    val isDefaultSms = remember(permState.lastRefreshedMillis) { vm.smsService.isDefaultSmsApp() }
 
-    var refreshTick by remember { mutableIntStateOf(0) }
-    val contactsGranted = remember(refreshTick) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, activity) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                vm.refreshPermissions(activity)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val smsGranted = remember(refreshTick) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
-    }
-    val notifGranted = remember(refreshTick) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        } else true
-    }
-    val isDefaultSms = remember(refreshTick) { vm.smsService.isDefaultSmsApp() }
 
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        refreshTick++
+    var lastRequestedPerm by remember { mutableStateOf<String?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val perm = lastRequestedPerm
+        lastRequestedPerm = null
+        if (perm != null) {
+            val updated = vm.onPermissionResult(perm, granted, activity)
+            if (updated?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED) {
+                vm.postMessage(
+                    if (strings.isArabic) "تم رفض الصلاحية نهائياً؛ افتح إعدادات التطبيق لتفعيلها."
+                    else "Permission permanently denied; open Android App Settings to enable it."
+                )
+            }
+        } else {
+            vm.refreshPermissions(activity)
+        }
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("permissions_screen_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text(strings.permissionsManager, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text(
-                text = if (strings.isArabic) "تحكم كامل في صلاحيات النظام مع بدائل آمنة ومتوافقة مع Google Play عند الرفض." else "Manage Android runtime permissions with Google Play compliant fallbacks when denied.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        strings.permissionsManager,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (strings.isArabic)
+                            "نظام مركزي لإدارة الصلاحيات متوافق مع Google Play من Android 7 إلى Android 16+."
+                        else
+                            "Centralized Play-compliant permission manager (Android 7 through Android 16+).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        vm.refreshPermissions(activity)
+                        vm.postMessage(if (strings.isArabic) "تم تحديث حالة الصلاحيات" else "Permission statuses refreshed")
+                    },
+                    modifier = Modifier.testTag("permissions_refresh_btn")
+                ) {
+                    Text(if (strings.isArabic) "تحديث" else "Refresh")
+                }
+            }
         }
 
+        // Summary & Core Offline Guarantee Card
         item {
-            PermissionDetailCard(
-                title = if (strings.isArabic) "جهات الاتصال (READ_CONTACTS)" else "Contacts Access (READ_CONTACTS)",
-                rationale = if (strings.isArabic) "يستخدم لاختيار اسم ورقم العميل بسرعة من دفتر الهاتف. البديل: الإدخال اليدوي." else "Used only when tapping the contact picker to prefill customer name/phone. Alternative: manual input.",
-                granted = contactsGranted,
-                okColor = semantic.success,
-                warnColor = semantic.warning,
-                onRequest = { launcher.launch(Manifest.permission.READ_CONTACTS) }
-            )
+            LedgerCard(modifier = Modifier.testTag("permissions_summary_card")) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (strings.isArabic)
+                                "الصلاحيات المفعلة: ${permState.grantedCount} / ${permState.totalCount}"
+                            else
+                                "Active Permissions: ${permState.grantedCount} / ${permState.totalCount}",
+                            fontWeight = FontWeight.Bold
+                        )
+                        StatusPill(
+                            text = "API ${permState.androidSdkVersion}",
+                            textColor = MaterialTheme.colorScheme.primary,
+                            backgroundColor = MaterialTheme.colorScheme.primaryContainer
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StatusPill(
+                            text = if (strings.isArabic) permState.networkStatus.transportLabelAr else permState.networkStatus.transportLabelEn,
+                            textColor = if (permState.networkStatus.isConnected) semantic.success else semantic.warning,
+                            backgroundColor = (if (permState.networkStatus.isConnected) semantic.success else semantic.warning).copy(alpha = 0.14f)
+                        )
+                        StatusPill(
+                            text = if (permState.notificationsEnabledInSystem) {
+                                if (strings.isArabic) "إشعارات النظام مفعلة" else "System Alerts On"
+                            } else {
+                                if (strings.isArabic) "إشعارات النظام معطلة" else "System Alerts Off"
+                            },
+                            textColor = if (permState.notificationsEnabledInSystem) semantic.success else semantic.warning,
+                            backgroundColor = (if (permState.notificationsEnabledInSystem) semantic.success else semantic.warning).copy(alpha = 0.14f)
+                        )
+                        if (permState.permanentlyDeniedCount > 0) {
+                            StatusPill(
+                                text = if (strings.isArabic) "مرفوضة نهائياً: ${permState.permanentlyDeniedCount}" else "Perm. Denied: ${permState.permanentlyDeniedCount}",
+                                textColor = semantic.danger,
+                                backgroundColor = semantic.dangerContainer
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (strings.isArabic)
+                            "تظل جميع العمليات المحاسبية الأساسية (العملاء، الديون، الدفعات، الفواتير، كشوفات الحساب والنسخ المحلي) تعمل 100% بدون أي صلاحيات إضافية."
+                        else
+                            "All core accounting features (customers, debts, payments, invoices, statements, and local backups) remain 100% functional if optional permissions are denied.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
 
-        item {
+        // Centralized Permission Items
+        items(permState.items, key = { it.descriptor.id.name }) { item ->
+            val manifestPerm = item.descriptor.manifestPermission
             PermissionDetailCard(
-                title = if (strings.isArabic) "إرسال رسائل SMS مباشرة (SEND_SMS)" else "Direct SMS Sending (SEND_SMS)",
-                rationale = if (strings.isArabic) "مطلوب فقط للإرسال المباشر بالدفعات (≤20 رسالة). البديل المتاح دائماً بدون صلاحية: فتح تطبيق الرسائل الرسمي." else "Optional: enables in-app batch SMS (≤20 per batch). Always available without permission: Android Messaging App (ACTION_SENDTO).",
-                granted = smsGranted,
+                item = item,
                 okColor = semantic.success,
                 warnColor = semantic.warning,
-                onRequest = { launcher.launch(Manifest.permission.SEND_SMS) }
-            )
-        }
-
-        item {
-            PermissionDetailCard(
-                title = if (strings.isArabic) "الإشعارات (POST_NOTIFICATIONS)" else "Notifications (POST_NOTIFICATIONS)",
-                rationale = if (strings.isArabic) "يستخدم لتنبيهات مواعيد الاستحقاق والديون المتأخرة والنسخ الاحتياطي. البديل: مركز الإشعارات الداخلي." else "Used on Android 13+ for due-date, overdue, and backup system notifications. Fallback: In-app Notification Center.",
-                granted = notifGranted,
-                okColor = semantic.success,
-                warnColor = semantic.warning,
+                dangerColor = semantic.danger,
                 onRequest = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    if (manifestPerm != null) {
+                        lastRequestedPerm = manifestPerm
+                        vm.markPermissionRequested(manifestPerm)
+                        launcher.launch(manifestPerm)
+                    }
+                },
+                onOpenSettings = {
+                    if (item.descriptor.id == com.example.permissions.AppPermissionId.POST_NOTIFICATIONS) {
+                        com.example.permissions.AndroidSettingsManager.openNotificationSettings(context)
+                    } else {
+                        com.example.permissions.AndroidSettingsManager.openAppSettings(context)
                     }
                 }
             )
         }
 
+        // Battery Optimization & Background Scheduling Status
+        item {
+            LedgerCard(modifier = Modifier.testTag("permissions_battery_card")) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (strings.isArabic) "تحسين البطارية وجدولة الخلفية" else "Battery Optimization & WorkManager",
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatusPill(
+                            text = if (permState.batteryOptimization.isIgnoringBatteryOptimizations) {
+                                if (strings.isArabic) "مستثنى" else "Unrestricted"
+                            } else {
+                                if (strings.isArabic) "مقيد بالنظام" else "Optimized"
+                            },
+                            textColor = if (permState.batteryOptimization.isIgnoringBatteryOptimizations) semantic.success else semantic.warning,
+                            backgroundColor = (if (permState.batteryOptimization.isIgnoringBatteryOptimizations) semantic.success else semantic.warning).copy(alpha = 0.14f)
+                        )
+                    }
+                    Text(
+                        text = if (strings.isArabic)
+                            "يعمل WorkManager بدون طلب صلاحيات إنذار دقيق خطرة أو استثناء قسري للبطارية. في بعض الأجهزة قد يؤخر توفير الطاقة المهام الدورية."
+                        else
+                            "WorkManager handles reminders, recurring invoices, and daily backups without invasive exact-alarm permissions. Restrictive OEM battery savers can delay background jobs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { com.example.permissions.AndroidSettingsManager.openBatteryOptimizationSettings(context) },
+                        modifier = Modifier.fillMaxWidth().testTag("perm_battery_settings_btn")
+                    ) {
+                        Text(if (strings.isArabic) "فتح إعدادات تحسين البطارية" else "Open Battery Optimization Settings")
+                    }
+                }
+            }
+        }
+
+        // Messaging Role Policy Card
         item {
             LedgerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (strings.isArabic) "إدارة الملفات والتقارير (SAF)" else "File Access (Storage Access Framework)", fontWeight = FontWeight.Bold)
-                        StatusPill("Zero-Permission SAF", semantic.success, semantic.successContainer)
+                        Text(if (strings.isArabic) "سياسة الرسائل (SMS و WhatsApp)" else "Messaging Policy (SMS & WhatsApp)", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        StatusPill(
+                            text = if (isDefaultSms) "ROLE_SMS" else "User-Action Intents",
+                            textColor = semantic.success,
+                            backgroundColor = semantic.successContainer
+                        )
                     }
                     Text(
                         text = if (strings.isArabic)
-                            "يستخدم التطبيق إطار الوصول للتخزين (OpenDocument / CreateDocument) لاستيراد Excel/SQLite وحفظ النسخ الاحتياطية وتقارير PDF بدون طلب صلاحيات تخزين واسعة."
+                            "لا يطلب التطبيق SEND_SMS ولا يرسل رسائل في الخلفية أبداً؛ يفتح تطبيق الرسائل (ACTION_SENDTO) أو واتساب بموافقة المستخدم الصريحة."
                         else
-                            "Smart Ledger uses Android's zero-permission Storage Access Framework (SAF) for Excel/CSV/SQLite import, JSON backups, and PDF sharing.",
+                            "Smart Ledger never requests SEND_SMS or sends silent SMS. Messaging always opens Android SMS (ACTION_SENDTO) or WhatsApp for explicit user confirmation.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -172,63 +306,136 @@ fun PermissionsScreen(vm: MainViewModel) {
             }
         }
 
+        // System Shortcuts
         item {
-            LedgerCard {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (strings.isArabic) "دور تطبيق الرسائل الافتراضي (ROLE_SMS)" else "Default SMS Role (RoleManager)", fontWeight = FontWeight.Bold)
-                        StatusPill(if (isDefaultSms) "Active" else "Not Requested", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
-                    }
-                    Text(
-                        text = if (strings.isArabic)
-                            "غير مطلوب لإرسال تذكيرات الدفعات ولا يُنصح به دون استبدال كامل لتطبيق رسائل النظام وفق سياسة Google Play."
-                        else
-                            "Not requested unless shipping a full system SMS replacement app; batch reminders work cleanly via ACTION_SENDTO and SEND_SMS.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { com.example.permissions.AndroidSettingsManager.openNotificationSettings(context) },
+                    modifier = Modifier.weight(1f).testTag("perm_notification_settings_btn")
+                ) {
+                    Text(if (strings.isArabic) "إعدادات الإشعارات" else "Notification Settings")
                 }
+                PrimaryActionButton(
+                    text = if (strings.isArabic) "إعدادات التطبيق" else "App System Settings",
+                    onClick = { com.example.permissions.AndroidSettingsManager.openAppSettings(context) },
+                    modifier = Modifier.weight(1f).testTag("perm_system_settings_btn")
+                )
             }
-        }
-
-        item {
-            OutlinedButton(
-                onClick = {
-                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(if (strings.isArabic) "فتح إعدادات صلاحيات النظام" else "Open System App Settings") }
         }
     }
 }
 
 @Composable
 private fun PermissionDetailCard(
-    title: String,
-    rationale: String,
-    granted: Boolean,
+    item: com.example.permissions.PermissionItemState,
     okColor: androidx.compose.ui.graphics.Color,
     warnColor: androidx.compose.ui.graphics.Color,
-    onRequest: () -> Unit
+    dangerColor: androidx.compose.ui.graphics.Color,
+    onRequest: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    LedgerCard {
+    val d = item.descriptor
+    val title = if (strings.isArabic) d.titleAr else d.titleEn
+    val desc = if (strings.isArabic) d.descriptionAr else d.descriptionEn
+    val purpose = if (strings.isArabic) d.purposeAr else d.purposeEn
+    val fallback = if (strings.isArabic) d.fallbackAr else d.fallbackEn
+    val features = if (strings.isArabic) d.affectedFeaturesAr else d.affectedFeaturesEn
+
+    val reqLabel = when (d.requirement) {
+        com.example.permissions.PermissionRequirement.REQUIRED -> if (strings.isArabic) "أساسية" else "Required"
+        com.example.permissions.PermissionRequirement.CONDITIONAL -> if (strings.isArabic) "مشروطة" else "Conditional"
+        com.example.permissions.PermissionRequirement.OPTIONAL -> if (strings.isArabic) "اختيارية" else "Optional"
+        com.example.permissions.PermissionRequirement.ZERO_PERMISSION -> if (strings.isArabic) "بدون صلاحية" else "Zero-Permission"
+    }
+
+    val (statusLabel, statusColor) = when (item.status) {
+        com.example.permissions.PermissionGrantStatus.GRANTED ->
+            (if (strings.isArabic) "ممنوحة" else "Granted") to okColor
+        com.example.permissions.PermissionGrantStatus.DENIED ->
+            (if (strings.isArabic) "غير ممنوحة" else "Denied") to warnColor
+        com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED ->
+            (if (strings.isArabic) "مرفوضة نهائياً" else "Permanently Denied") to dangerColor
+        com.example.permissions.PermissionGrantStatus.UNAVAILABLE_HARDWARE ->
+            (if (strings.isArabic) "عتاد غير متوفر" else "Hardware Unavailable") to warnColor
+        com.example.permissions.PermissionGrantStatus.NOT_REQUIRED_ON_OS_VERSION ->
+            (if (strings.isArabic) "تلقائية بهذا الإصدار" else "Auto on OS Version") to okColor
+    }
+
+    val tagKey = d.id.name.lowercase()
+
+    LedgerCard(modifier = Modifier.testTag("perm_card_$tagKey")) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 StatusPill(
-                    text = if (granted) (if (strings.isArabic) "ممنوحة" else "Granted") else (if (strings.isArabic) "غير ممنوحة" else "Denied"),
-                    textColor = if (granted) okColor else warnColor,
-                    backgroundColor = (if (granted) okColor else warnColor).copy(alpha = 0.14f)
+                    text = statusLabel,
+                    textColor = statusColor,
+                    backgroundColor = statusColor.copy(alpha = 0.14f)
                 )
             }
-            Text(rationale, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (!granted) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatusPill(
+                    text = reqLabel,
+                    textColor = MaterialTheme.colorScheme.primary,
+                    backgroundColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                )
+                Text(
+                    text = purpose,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Text(
+                desc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = if (strings.isArabic)
+                    "الميزات المتأثرة: ${features.joinToString(" • ")}"
+                else
+                    "Affected features: ${features.joinToString(" • ")}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = fallback,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (item.canRequestInApp) {
                 PrimaryActionButton(
                     text = if (strings.isArabic) "طلب الصلاحية الآن" else "Request Permission",
                     onClick = onRequest,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("perm_request_$tagKey")
                 )
+            } else if (item.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED) {
+                SecondaryActionButton(
+                    text = if (strings.isArabic) "تفعيل من إعدادات النظام" else "Open Android Settings",
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth().testTag("perm_settings_$tagKey")
+                )
+            } else if (d.id == com.example.permissions.AppPermissionId.POST_NOTIFICATIONS &&
+                item.status == com.example.permissions.PermissionGrantStatus.GRANTED
+            ) {
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth().testTag("perm_settings_$tagKey")
+                ) {
+                    Text(if (strings.isArabic) "ضبط قنوات الإشعارات" else "Configure System Channels")
+                }
             }
         }
     }

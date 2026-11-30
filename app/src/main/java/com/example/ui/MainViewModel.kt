@@ -42,7 +42,10 @@ import com.example.models.AuditLogEntity
 import com.example.models.BackupHistoryEntity
 import com.example.models.BackupPreview
 import com.example.models.BackupRestoreResult
+import com.example.models.BatchDeletionResult
 import com.example.models.BatchItemStatus
+import com.example.models.BatchProtectionReport
+import com.example.models.BatchProtectionResolution
 import com.example.models.BatchStatus
 import com.example.models.CardStyleOption
 import com.example.models.CategoryBudgetEntity
@@ -56,7 +59,10 @@ import com.example.models.DashboardMetrics
 import com.example.models.DuplicateAction
 import com.example.models.ExpenseIncomeEntity
 import com.example.models.IconStyleOption
+import com.example.models.ImportBatchAuditEntity
+import com.example.models.ImportBatchEntity
 import com.example.models.ImportHistoryEntity
+import com.example.models.ImportMode
 import com.example.models.ImportPreviewResult
 import com.example.models.ImportReport
 import com.example.models.InventoryMovementEntity
@@ -66,7 +72,9 @@ import com.example.models.ListDensityOption
 import com.example.models.NotificationItemEntity
 import com.example.models.NotificationPreferenceEntity
 import com.example.models.NotificationType
+import com.example.models.ParsedImportRow
 import com.example.models.ProductEntity
+import com.example.models.VerifiedBackupReceipt
 import com.example.models.RecurringInvoiceEntity
 import com.example.models.ReminderEntity
 import com.example.models.ReminderEvaluation
@@ -153,8 +161,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val aiAssistant = app.aiImportAssistant
     val pdfGenerator = app.pdfGenerator
     val smsService = app.smsService
+    val permissionManager = app.permissionManager
+    val permissionUiState: StateFlow<com.example.permissions.PermissionUiState> = permissionManager.uiState
     val syncPrefsStore = app.syncPreferencesStore
     val googleDriveService = app.googleDriveBackupService
+
+    fun refreshPermissions(activity: android.app.Activity? = null) {
+        permissionManager.refreshAll(activity)
+    }
+
+    fun markPermissionRequested(permission: String) {
+        permissionManager.markPermissionRequested(permission)
+    }
+
+    fun onPermissionResult(
+        permission: String,
+        granted: Boolean,
+        activity: android.app.Activity? = null
+    ): com.example.permissions.PermissionItemState? {
+        return permissionManager.onPermissionResult(permission, granted, activity)
+    }
 
     private fun cloudSyncRepoOrNull() = runCatching {
         if (FirebaseApp.getApps(app).isEmpty()) {
@@ -408,6 +434,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val importHistory: StateFlow<List<ImportHistoryEntity>> = repo.importHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val importBatches: StateFlow<List<ImportBatchEntity>> = repo.importBatchesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val importBatchAudits: StateFlow<List<ImportBatchAuditEntity>> = repo.importBatchAuditsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     // Reminder Evaluations (live updated whenever customers, reminders, or settings change)
     private val _reminderEvaluations = MutableStateFlow<List<ReminderEvaluation>>(emptyList())
     val reminderEvaluations: StateFlow<List<ReminderEvaluation>> = _reminderEvaluations.asStateFlow()
@@ -461,6 +493,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _schemaValidationReport = MutableStateFlow<SchemaValidationReport?>(null)
     val schemaValidationReport: StateFlow<SchemaValidationReport?> = _schemaValidationReport.asStateFlow()
+
+    private val _importMode = MutableStateFlow(ImportMode.ADD_NEW)
+    val importMode: StateFlow<ImportMode> = _importMode.asStateFlow()
+
+    private val _selectedReplaceBatchId = MutableStateFlow<String?>(null)
+    val selectedReplaceBatchId: StateFlow<String?> = _selectedReplaceBatchId.asStateFlow()
+
+    private val _pdfManualReviewConfirmed = MutableStateFlow(false)
+    val pdfManualReviewConfirmed: StateFlow<Boolean> = _pdfManualReviewConfirmed.asStateFlow()
+
+    private val _pendingBatchConflictReport = MutableStateFlow<BatchProtectionReport?>(null)
+    val pendingBatchConflictReport: StateFlow<BatchProtectionReport?> = _pendingBatchConflictReport.asStateFlow()
+
+    private val _pendingDeleteBatchId = MutableStateFlow<String?>(null)
+    val pendingDeleteBatchId: StateFlow<String?> = _pendingDeleteBatchId.asStateFlow()
+
+    private var pendingDuplicateActionForConfirm: DuplicateAction? = null
+
+    private val _lastBatchDeletionResult = MutableStateFlow<BatchDeletionResult?>(null)
+    val lastBatchDeletionResult: StateFlow<BatchDeletionResult?> = _lastBatchDeletionResult.asStateFlow()
+
+    private val _lastVerifiedBackupReceipt = MutableStateFlow<VerifiedBackupReceipt?>(null)
+    val lastVerifiedBackupReceipt: StateFlow<VerifiedBackupReceipt?> = _lastVerifiedBackupReceipt.asStateFlow()
 
     private val _ocrStructuredResult = MutableStateFlow<OcrStructuredResult?>(null)
     val ocrStructuredResult: StateFlow<OcrStructuredResult?> = _ocrStructuredResult.asStateFlow()
@@ -781,8 +836,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currencySymbol = currencySymbol
                 )
 
-                val sendRes = if (method == SmsMethod.DIRECT_SMS) {
-                    smsService.sendDirectSms(
+                val sendRes = if (method == SmsMethod.WHATSAPP) {
+                    smsService.openWhatsApp(
                         customerId = freshSummary.customer.id,
                         customerName = freshSummary.customer.fullName,
                         phone = freshSummary.customer.phone,
@@ -802,7 +857,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 if (sendRes.isSuccess) {
-                    val newStatus = if (method == SmsMethod.DIRECT_SMS) BatchItemStatus.SENT_REQUESTED else BatchItemStatus.OPENED_APP
+                    val newStatus = BatchItemStatus.OPENED_APP
                     repo.updateBatchItem(
                         item.copy(
                             renderedMessage = liveMessage,
@@ -904,8 +959,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun dispatchScheduledMessage(msg: ScheduledMessageEntity, method: SmsMethod) {
         viewModelScope.launch {
             val s = settings.value
-            val result = if (method == SmsMethod.DIRECT_SMS) {
-                smsService.sendDirectSms(
+            val result = if (method == SmsMethod.WHATSAPP) {
+                smsService.openWhatsApp(
                     customerId = msg.customerId,
                     customerName = msg.customerName,
                     phone = msg.phoneNumber,
@@ -922,18 +977,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (result.isSuccess) {
-                val newStatus = if (method == SmsMethod.DIRECT_SMS) "SENT_REQUESTED" else "OPENED_APP"
+                val newStatus = "OPENED_APP"
                 repo.updateScheduledMessageStatus(msg, newStatus)
                 postMessage(
                     if (s.languageCode != "en") {
-                        if (method == SmsMethod.DIRECT_SMS) "تم إرسال الرسالة المجدولة" else "تم فتح تطبيق الرسائل"
+                        if (method == SmsMethod.WHATSAPP) "تم فتح واتساب لإرسال الرسالة المجدولة" else "تم فتح تطبيق الرسائل"
                     } else {
-                        if (method == SmsMethod.DIRECT_SMS) "Scheduled SMS requested" else "Messaging app opened"
+                        if (method == SmsMethod.WHATSAPP) "WhatsApp opened for scheduled message" else "Messaging app opened"
                     }
                 )
             } else {
                 repo.updateScheduledMessageStatus(msg, "FAILED")
-                postMessage(result.exceptionOrNull()?.message ?: "SMS dispatch failed")
+                postMessage(result.exceptionOrNull()?.message ?: "Messaging dispatch failed")
             }
         }
     }
@@ -1305,9 +1360,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             currencySymbol = currentCurrencySymbol(),
             customTemplate = invoiceTpl
         )
-        val wantsDirect = s.defaultSmsMethod == SmsMethod.DIRECT_SMS.name && smsService.hasSendSmsPermission()
-        val res = if (wantsDirect) {
-            smsService.sendDirectSms(
+        val useWhatsApp = s.defaultSmsMethod == SmsMethod.WHATSAPP.name
+        val res = if (useWhatsApp) {
+            smsService.openWhatsApp(
                 customerId = freshSummary.customer.id,
                 customerName = freshSummary.customer.fullName,
                 phone = freshSummary.customer.phone,
@@ -1325,14 +1380,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         return res.fold(
             onSuccess = {
-                if (wantsDirect) {
-                    if (isAr) "تم إرسال رسالة الفاتورة والرصيد المستحق" else "Invoice & total balance SMS sent"
+                if (useWhatsApp) {
+                    if (isAr) "تم فتح واتساب برسالة الفاتورة والرصيد المستحق" else "Opened WhatsApp with invoice & total balance"
                 } else {
-                    if (isAr) "تم تجهيز رسالة الفاتورة والرصيد في تطبيق الرسائل" else "Prepared invoice & balance SMS"
+                    if (isAr) "تم تجهيز رسالة الفاتورة والرصيد في تطبيق الرسائل" else "Prepared invoice & balance SMS in Messaging App"
                 }
             },
             onFailure = { err ->
-                err.message ?: (if (isAr) "تعذر إرسال الرسالة" else "SMS failed")
+                err.message ?: (if (isAr) "تعذر فتح تطبيق المراسلة" else "Messaging launch failed")
             }
         )
     }
@@ -1633,8 +1688,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val category = if (markAsReminder) "REMINDER" else "GENERAL"
-            val result = if (method == SmsMethod.DIRECT_SMS) {
-                smsService.sendDirectSms(freshSummary.customer.id, freshSummary.customer.fullName, freshSummary.customer.phone, finalMessage, category = category)
+            val result = if (method == SmsMethod.WHATSAPP) {
+                smsService.openWhatsApp(freshSummary.customer.id, freshSummary.customer.fullName, freshSummary.customer.phone, finalMessage, category = category)
             } else {
                 smsService.openMessagingApp(freshSummary.customer.id, freshSummary.customer.fullName, freshSummary.customer.phone, finalMessage, category = category)
             }
@@ -1650,13 +1705,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 postMessage(
                     if (s.languageCode != "en") {
-                        if (method == SmsMethod.DIRECT_SMS) "تم إرسال طلب الرسالة المباشرة" else "تم فتح تطبيق الرسائل"
+                        if (method == SmsMethod.WHATSAPP) "تم فتح واتساب لإرسال الرسالة" else "تم فتح تطبيق الرسائل"
                     } else {
-                        if (method == SmsMethod.DIRECT_SMS) "Direct SMS request sent" else "Messaging app opened"
+                        if (method == SmsMethod.WHATSAPP) "WhatsApp opened for message" else "Messaging app opened"
                     }
                 )
             }.onFailure { err ->
-                postMessage(err.message ?: "SMS error")
+                postMessage(err.message ?: "Messaging error")
             }
         }
     }
@@ -1664,25 +1719,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun sendBulkDirectSms(items: List<Pair<CustomerSummary, String>>, markAsReminder: Boolean = false) {
         viewModelScope.launch {
             _isBusy.value = true
-            var sent = 0
+            var opened = 0
             var skippedCooldown = 0
             var failed = 0
             val s = repo.getSettings()
+            val useWhatsApp = s.defaultSmsMethod == SmsMethod.WHATSAPP.name
             for ((summary, body) in items) {
                 val fresh = repo.getFreshCustomerSummary(summary.customer.id) ?: summary
                 if (markAsReminder && !repo.canSendReminderNow(fresh.customer.id, s.minReminderIntervalHours, s.maxReminderCount)) {
                     skippedCooldown++
                     continue
                 }
-                val res = smsService.sendDirectSms(
-                    fresh.customer.id,
-                    fresh.customer.fullName,
-                    fresh.customer.phone,
-                    body,
-                    category = if (markAsReminder) "REMINDER" else "BULK"
-                )
+                val res = if (useWhatsApp) {
+                    smsService.openWhatsApp(
+                        fresh.customer.id,
+                        fresh.customer.fullName,
+                        fresh.customer.phone,
+                        body,
+                        category = if (markAsReminder) "REMINDER" else "BULK"
+                    )
+                } else {
+                    smsService.openMessagingApp(
+                        fresh.customer.id,
+                        fresh.customer.fullName,
+                        fresh.customer.phone,
+                        body,
+                        category = if (markAsReminder) "REMINDER" else "BULK"
+                    )
+                }
                 if (res.isSuccess) {
-                    sent++
+                    opened++
                     if (markAsReminder) {
                         repo.markReminderSent(fresh.customer.id, fresh.customer.dueDateMillis ?: System.currentTimeMillis())
                     }
@@ -1694,9 +1760,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshReminderEvaluations()
             postMessage(
                 if (settings.value.languageCode != "en")
-                    "انتهى الإرسال الجماعي: طُلب $sent | فشل $failed | محمي $skippedCooldown"
+                    "تم تجهيز الرسائل: فُتح $opened | فشل $failed | محمي $skippedCooldown"
                 else
-                    "Bulk SMS finished: Requested $sent | Failed $failed | Skipped $skippedCooldown"
+                    "Reminders prepared: Opened $opened | Failed $failed | Skipped $skippedCooldown"
             )
         }
     }
@@ -1723,6 +1789,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _sqliteInspection.value = null
             _importPreview.value = null
             _lastImportReport.value = null
+            _pdfManualReviewConfirmed.value = false
+            _pendingBatchConflictReport.value = null
             _aiImportState.value = AiImportUiState.Idle
             val name = resolveFileName(app, uri)
             val res = withContext(Dispatchers.IO) { sqliteImporter.inspectDatabaseUri(uri, name) }
@@ -1756,7 +1824,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun publishPreviewWithValidation(preview: ImportPreviewResult) {
         _importPreview.value = preview
         val sqliteInsp = if (preview.fileType == "SQLITE") _sqliteInspection.value else null
-        _schemaValidationReport.value = dataImportService.validateBeforeMerge(preview, sqliteInsp)
+        val allowReview = !preview.parsedRows.any { it.requiresManualReview && !it.isManuallyEditedInPreview } ||
+            _pdfManualReviewConfirmed.value
+        _schemaValidationReport.value = dataImportService.validateBeforeMerge(
+            preview = preview,
+            sqliteInspection = sqliteInsp,
+            allowUneditedPdfReview = allowReview
+        )
+    }
+
+    fun setImportMode(mode: ImportMode) {
+        _importMode.value = mode
+        if (mode == ImportMode.ADD_NEW) {
+            _selectedReplaceBatchId.value = null
+        } else if (_selectedReplaceBatchId.value.isNullOrBlank()) {
+            _selectedReplaceBatchId.value = importBatches.value
+                .firstOrNull { it.status == "ACTIVE" }
+                ?.batchId
+        }
+        rebuildPreviewForBatchMode()
+    }
+
+    fun selectReplaceBatchId(batchId: String?) {
+        _selectedReplaceBatchId.value = batchId
+        rebuildPreviewForBatchMode()
+    }
+
+    private fun rebuildPreviewForBatchMode() {
+        val current = _importPreview.value ?: return
+        val targetId = if (_importMode.value == ImportMode.REPLACE_BATCH) _selectedReplaceBatchId.value else null
+        viewModelScope.launch {
+            val rebuilt = importEngine.buildPreview(
+                fileName = current.fileName,
+                fileType = current.fileType,
+                availableTables = current.availableTables,
+                selectedTable = current.selectedTable,
+                columns = current.columns,
+                rawRows = current.rawRows,
+                columnMapping = current.columnMapping,
+                rawExtractedText = current.rawExtractedText,
+                sourceFileSha256 = current.sourceFileSha256,
+                targetReplaceBatchId = targetId
+            )
+            publishPreviewWithValidation(rebuilt)
+        }
+    }
+
+    fun setPdfManualReviewConfirmed(confirmed: Boolean) {
+        _pdfManualReviewConfirmed.value = confirmed
+        val current = _importPreview.value ?: return
+        viewModelScope.launch {
+            publishPreviewWithValidation(current)
+        }
+    }
+
+    fun updateImportPreviewRow(editedRow: ParsedImportRow) {
+        val current = _importPreview.value ?: return
+        viewModelScope.launch {
+            val updated = importEngine.updatePreviewRow(current, editedRow)
+            if (updated.manualReviewCount == 0) {
+                _pdfManualReviewConfirmed.value = true
+            }
+            publishPreviewWithValidation(updated)
+        }
+    }
+
+    fun markAllPdfRowsReviewed() {
+        val current = _importPreview.value ?: return
+        viewModelScope.launch {
+            _pdfManualReviewConfirmed.value = true
+            publishPreviewWithValidation(importEngine.markAllPreviewRowsReviewed(current))
+        }
     }
 
     fun selectSqliteTable(tableName: String) {
@@ -1815,6 +1953,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _importPreview.value = null
             _schemaValidationReport.value = null
             _lastImportReport.value = null
+            _pdfManualReviewConfirmed.value = false
+            _pendingBatchConflictReport.value = null
             _aiImportState.value = AiImportUiState.Idle
             val res = dataImportService.inspectTabularUri(uri, name)
             res.onSuccess { (parsed, preview) ->
@@ -1832,6 +1972,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectTabularSection(sectionName: String) {
         val currentParsed = _tabularParseResult.value ?: return
         val bytes = currentParsed.rawBytes ?: return
+        val targetId = if (_importMode.value == ImportMode.REPLACE_BATCH) _selectedReplaceBatchId.value else null
         viewModelScope.launch {
             _isBusy.value = true
             val res = withContext(Dispatchers.IO) {
@@ -1847,7 +1988,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     selectedTable = parsed.selectedSection,
                     columns = parsed.columns,
                     rawRows = parsed.rows,
-                    columnMapping = mapping
+                    columnMapping = mapping,
+                    rawExtractedText = parsed.rawText,
+                    sourceFileSha256 = parsed.fileSha256,
+                    targetReplaceBatchId = targetId
                 )
                 publishPreviewWithValidation(preview)
             }.onFailure { err ->
@@ -1863,24 +2007,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _importPreview.value = null
             _schemaValidationReport.value = null
             _lastImportReport.value = null
+            _pdfManualReviewConfirmed.value = false
+            _pendingBatchConflictReport.value = null
             _aiImportState.value = AiImportUiState.Idle
             val name = resolvedName ?: resolveFileName(app, uri)
-            val res = withContext(Dispatchers.IO) { documentExtractor.extractPdfUri(uri, name) }
-            res.onSuccess { doc ->
+            val res = dataImportService.inspectPdfUri(uri, name)
+            res.onSuccess { (doc, preview) ->
                 lastDocumentPreviewBitmap = doc.previewBitmap
-                val mapping = importEngine.autoMapColumns(doc.columns)
-                val preview = importEngine.buildPreview(
-                    fileName = doc.fileName,
-                    fileType = doc.fileType,
-                    availableTables = emptyList(),
-                    selectedTable = if (doc.usedOcrFallback) "PDF_OCR" else "PDF_TEXT",
-                    columns = doc.columns,
-                    rawRows = doc.rows,
-                    columnMapping = mapping,
-                    rawExtractedText = doc.rawText
-                )
                 publishPreviewWithValidation(preview)
-                enhanceDocumentPreviewWithAi(doc.fileName, doc.fileType, doc.rawText, doc.previewBitmap)
+                enhanceDocumentPreviewWithAi(doc.fileName, doc.fileType, doc.rawText, doc.previewBitmap, doc.fileSha256)
             }.onFailure { err ->
                 repo.logTechnicalError("inspectPdfFile", err.message ?: "PDF extraction error", err.stackTraceToString())
                 repo.logNotification(NotificationType.IMPORT_FAILED, "فشل قراءة ملف PDF", err.message ?: "PDF error", targetRoute = "IMPORT_LOGS")
@@ -1896,6 +2031,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _importPreview.value = null
             _schemaValidationReport.value = null
             _lastImportReport.value = null
+            _pdfManualReviewConfirmed.value = false
+            _pendingBatchConflictReport.value = null
             _aiImportState.value = AiImportUiState.Idle
             val name = resolvedName ?: resolveFileName(app, uri)
             val res = dataImportService.processOcrUriToPreview(uri, name)
@@ -1903,7 +2040,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _ocrStructuredResult.value = ocr
                 lastDocumentPreviewBitmap = ocr.previewBitmap
                 publishPreviewWithValidation(preview)
-                enhanceDocumentPreviewWithAi(ocr.sourceName, "OCR", ocr.rawText, ocr.previewBitmap)
+                enhanceDocumentPreviewWithAi(ocr.sourceName, "OCR", ocr.rawText, ocr.previewBitmap, "")
             }.onFailure { err ->
                 repo.logTechnicalError("inspectOcrImageFile", err.message ?: "OCR extraction error", err.stackTraceToString())
                 repo.logNotification(NotificationType.IMPORT_FAILED, "فشل التعرف الضوئي OCR", err.message ?: "OCR error", targetRoute = "IMPORT_LOGS")
@@ -1919,6 +2056,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun scanPaperDocumentUri(uri: Uri, resolvedName: String? = null) {
         viewModelScope.launch {
             _isBusy.value = true
+            _pdfManualReviewConfirmed.value = false
             _aiImportState.value = AiImportUiState.Idle
             val name = resolvedName ?: resolveFileName(app, uri)
             val res = ocrModule.processImageUri(uri, name)
@@ -2105,7 +2243,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fileName: String,
         fileType: String,
         rawText: String,
-        bitmap: Bitmap?
+        bitmap: Bitmap?,
+        sourceFileSha256: String = ""
     ) {
         viewModelScope.launch {
             val isAr = settings.value.languageCode != "en"
@@ -2116,6 +2255,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             aiRes.onSuccess { (summary, tablePair) ->
                 val (cols, rows) = tablePair
                 val mapping = importEngine.autoMapColumns(cols)
+                val targetId = if (_importMode.value == ImportMode.REPLACE_BATCH) _selectedReplaceBatchId.value else null
                 val preview = importEngine.buildPreview(
                     fileName = fileName,
                     fileType = fileType,
@@ -2124,7 +2264,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     columns = cols,
                     rawRows = rows,
                     columnMapping = mapping,
-                    rawExtractedText = rawText
+                    rawExtractedText = rawText,
+                    sourceFileSha256 = sourceFileSha256,
+                    targetReplaceBatchId = targetId
                 )
                 publishPreviewWithValidation(preview)
                 _aiImportState.value = AiImportUiState.Success(summary)
@@ -2155,6 +2297,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val mergedMap = current.columnMapping.toMutableMap().apply {
                     putAll(suggestion.mapping)
                 }
+                val targetId = if (_importMode.value == ImportMode.REPLACE_BATCH) _selectedReplaceBatchId.value else null
                 val preview = importEngine.buildPreview(
                     fileName = current.fileName,
                     fileType = current.fileType,
@@ -2163,7 +2306,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     columns = current.columns,
                     rawRows = current.rawRows,
                     columnMapping = mergedMap,
-                    rawExtractedText = current.rawExtractedText
+                    rawExtractedText = current.rawExtractedText,
+                    sourceFileSha256 = current.sourceFileSha256,
+                    targetReplaceBatchId = targetId
                 )
                 publishPreviewWithValidation(preview)
                 val roleLabel = suggestion.detectedRole?.let {
@@ -2228,6 +2373,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateImportMapping(fieldKey: String, sourceColumn: String?) {
         val current = _importPreview.value ?: return
+        val targetId = if (_importMode.value == ImportMode.REPLACE_BATCH) _selectedReplaceBatchId.value else null
         viewModelScope.launch {
             val newMap = current.columnMapping.toMutableMap()
             if (sourceColumn.isNullOrBlank()) newMap.remove(fieldKey) else newMap[fieldKey] = sourceColumn
@@ -2239,35 +2385,153 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 columns = current.columns,
                 rawRows = current.rawRows,
                 columnMapping = newMap,
-                rawExtractedText = current.rawExtractedText
+                rawExtractedText = current.rawExtractedText,
+                sourceFileSha256 = current.sourceFileSha256,
+                targetReplaceBatchId = targetId
             )
             publishPreviewWithValidation(preview)
         }
     }
 
     fun confirmExecuteImport(defaultDuplicateAction: DuplicateAction? = null) {
+        executeImportWithProtectionCheck(defaultDuplicateAction)
+    }
+
+    fun executeImportWithProtectionCheck(defaultDuplicateAction: DuplicateAction? = null) {
         val current = _importPreview.value ?: return
+        val isAr = settings.value.languageCode != "en"
+        val mode = _importMode.value
+        val targetBatchId = _selectedReplaceBatchId.value
+        if (mode == ImportMode.REPLACE_BATCH && targetBatchId.isNullOrBlank()) {
+            postMessage(
+                if (isAr) "اختر دفعة استيراد سابقة لاستبدالها أو استخدم وضع الإضافة الجديدة"
+                else "Select a prior import batch to replace or switch to Add New mode"
+            )
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val sqliteInsp = if (current.fileType == "SQLITE") _sqliteInspection.value else null
-            val (validation, report) = dataImportService.validateAndMergeWithRoom(
+            val allowReview = !current.parsedRows.any { it.requiresManualReview && !it.isManuallyEditedInPreview } ||
+                _pdfManualReviewConfirmed.value
+            val validation = dataImportService.validateBeforeMerge(
                 preview = current,
-                defaultCurrencyCode = settings.value.defaultCurrencyCode,
-                defaultDuplicateAction = defaultDuplicateAction,
-                sqliteInspection = sqliteInsp
+                sqliteInspection = sqliteInsp,
+                allowUneditedPdfReview = allowReview
             )
             _schemaValidationReport.value = validation
-            _lastImportReport.value = report
-            _isBusy.value = false
-            postMessage(
-                if (!report.success) {
-                    validation.summary
-                } else if (settings.value.languageCode != "en") {
-                    "اكتمل الاستيراد بعد التحقق من سلامة المخطط: +${report.importedCustomers} عميل، +${report.importedTransactions} معاملة"
-                } else {
-                    "Validated & merged into Room: +${report.importedCustomers} customers, +${report.importedTransactions} transactions"
-                }
+            if (!validation.isSafeToMerge) {
+                _isBusy.value = false
+                postMessage(validation.summary)
+                return@launch
+            }
+            if (mode == ImportMode.REPLACE_BATCH && !targetBatchId.isNullOrBlank()) {
+                val report = dataImportService.analyzeBatchProtection(targetBatchId, "REPLACE")
+                pendingDuplicateActionForConfirm = defaultDuplicateAction
+                _pendingBatchConflictReport.value = report
+                _isBusy.value = false
+                return@launch
+            }
+            executeValidatedImport(
+                current = current,
+                defaultDuplicateAction = defaultDuplicateAction,
+                conflictResolution = BatchProtectionResolution.KEEP_PROTECTED_REPLACE_REST,
+                userConfirmedBatchAction = true
             )
+        }
+    }
+
+    fun resolveReplaceConflictAndExecute(resolution: BatchProtectionResolution) {
+        val current = _importPreview.value
+        val dupAction = pendingDuplicateActionForConfirm
+        _pendingBatchConflictReport.value = null
+        pendingDuplicateActionForConfirm = null
+        if (resolution == BatchProtectionResolution.CANCEL || current == null) {
+            postMessage(if (settings.value.languageCode != "en") "تم إلغاء استبدال الدفعة" else "Batch replacement cancelled")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            executeValidatedImport(
+                current = current,
+                defaultDuplicateAction = dupAction,
+                conflictResolution = resolution,
+                userConfirmedBatchAction = true
+            )
+        }
+    }
+
+    private suspend fun executeValidatedImport(
+        current: ImportPreviewResult,
+        defaultDuplicateAction: DuplicateAction?,
+        conflictResolution: BatchProtectionResolution,
+        userConfirmedBatchAction: Boolean
+    ) {
+        val sqliteInsp = if (current.fileType == "SQLITE") _sqliteInspection.value else null
+        val allowReview = !current.parsedRows.any { it.requiresManualReview && !it.isManuallyEditedInPreview } ||
+            _pdfManualReviewConfirmed.value
+        val (validation, report) = dataImportService.validateAndMergeWithRoom(
+            preview = current,
+            defaultCurrencyCode = settings.value.defaultCurrencyCode,
+            defaultDuplicateAction = defaultDuplicateAction,
+            sqliteInspection = sqliteInsp,
+            importMode = _importMode.value,
+            targetReplaceBatchId = if (_importMode.value == ImportMode.REPLACE_BATCH) _selectedReplaceBatchId.value else null,
+            conflictResolution = conflictResolution,
+            allowUneditedPdfReview = allowReview,
+            userConfirmedBatchAction = userConfirmedBatchAction
+        )
+        _schemaValidationReport.value = validation
+        _lastImportReport.value = report
+        _isBusy.value = false
+        val isAr = settings.value.languageCode != "en"
+        postMessage(
+            if (!report.success) {
+                report.errors.firstOrNull() ?: validation.summary
+            } else if (isAr) {
+                "اكتمل الاستيراد الموثق (${report.operationType}): +${report.importedCustomers} عميل، +${report.importedTransactions} معاملة"
+            } else {
+                "Verified ${report.operationType} complete: +${report.importedCustomers} customers, +${report.importedTransactions} transactions"
+            }
+        )
+    }
+
+    fun requestDeleteImportBatch(batchId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val report = dataImportService.analyzeBatchProtection(batchId, "DELETE")
+            _pendingDeleteBatchId.value = batchId
+            _pendingBatchConflictReport.value = report
+            _isBusy.value = false
+        }
+    }
+
+    fun dismissBatchActionDialog() {
+        _pendingDeleteBatchId.value = null
+        _pendingBatchConflictReport.value = null
+        pendingDuplicateActionForConfirm = null
+    }
+
+    fun confirmDeleteImportBatch(
+        batchId: String,
+        resolution: BatchProtectionResolution = BatchProtectionResolution.KEEP_PROTECTED_REPLACE_REST
+    ) {
+        _pendingDeleteBatchId.value = null
+        _pendingBatchConflictReport.value = null
+        if (resolution == BatchProtectionResolution.CANCEL) {
+            postMessage(if (settings.value.languageCode != "en") "تم إلغاء حذف الدفعة" else "Batch deletion cancelled")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = dataImportService.deleteImportBatchSafely(
+                batchId = batchId,
+                userConfirmed = true,
+                resolution = resolution
+            )
+            _lastBatchDeletionResult.value = result
+            _isBusy.value = false
+            postMessage(result.message)
         }
     }
 
@@ -2281,6 +2545,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _schemaValidationReport.value = null
         _ocrStructuredResult.value = null
         _lastImportReport.value = null
+        _pdfManualReviewConfirmed.value = false
+        _pendingBatchConflictReport.value = null
+        _pendingDeleteBatchId.value = null
         _aiImportState.value = AiImportUiState.Idle
         lastDocumentPreviewBitmap = null
     }
@@ -2361,17 +2628,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmExecuteItemsImport(
         duplicateAction: DuplicateAction,
         defaultSupplierId: Long? = null,
-        autoCreateSuppliers: Boolean = true
+        autoCreateSuppliers: Boolean = true,
+        importMode: ImportMode = ImportMode.ADD_NEW,
+        targetReplaceBatchId: String? = null
     ) {
         val preview = _itemsImportPreview.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
+            val backupRes = withContext(Dispatchers.IO) {
+                backupManager.createAndVerifyPreOperationBackup("items_import")
+            }
+            if (backupRes.isFailure) {
+                _isBusy.value = false
+                postMessage(
+                    if (settings.value.languageCode != "en")
+                        "تعذر إنشاء النسخة الاحتياطية الموثقة قبل الاستيراد: ${backupRes.exceptionOrNull()?.message}"
+                    else
+                        "Aborted items import: verified pre-operation backup failed (${backupRes.exceptionOrNull()?.message})"
+                )
+                return@launch
+            }
+            val receipt = backupRes.getOrThrow()
+            _lastVerifiedBackupReceipt.value = receipt
             val report = withContext(Dispatchers.IO) {
                 repo.importProductsBatch(
                     preview = preview,
                     duplicateAction = duplicateAction,
                     defaultSupplierId = defaultSupplierId,
-                    autoCreateSuppliers = autoCreateSuppliers
+                    autoCreateSuppliers = autoCreateSuppliers,
+                    importMode = importMode,
+                    targetReplaceBatchId = targetReplaceBatchId,
+                    backupReference = receipt.fileName,
+                    fileSha256 = _itemsExcelParseResult.value?.fileSha256.orEmpty()
                 )
             }
             _lastItemsImportReport.value = report

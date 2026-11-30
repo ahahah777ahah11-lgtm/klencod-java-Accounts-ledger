@@ -119,16 +119,6 @@ fun SmsSingleScreen(
         }
     }
 
-    val smsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted && selectedSummary != null) {
-            vm.sendSmsToCustomer(selectedSummary, previewMessage, SmsMethod.DIRECT_SMS, templateToRenderFresh = templateBody)
-        } else if (!granted) {
-            vm.postMessage(if (strings.isArabic) "صلاحية SEND_SMS مرفوضة، استخدم تطبيق الرسائل" else "SEND_SMS denied; use Messaging App method")
-        }
-    }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -194,22 +184,17 @@ fun SmsSingleScreen(
                             modifier = Modifier.weight(1f).testTag("sms_send_app_button")
                         )
                         SecondaryActionButton(
-                            text = if (strings.isArabic) "إرسال مباشر" else "Direct SMS",
+                            text = if (strings.isArabic) "واتساب" else "WhatsApp",
                             icon = Icons.AutoMirrored.Filled.Send,
                             onClick = {
                                 val cs = selectedSummary
                                 if (cs == null) {
                                     vm.postMessage(if (strings.isArabic) "اختر عميلاً أولاً" else "Select a customer first")
                                 } else {
-                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        vm.sendSmsToCustomer(cs, previewMessage, SmsMethod.DIRECT_SMS, templateToRenderFresh = templateBody)
-                                    } else {
-                                        smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
-                                    }
+                                    vm.sendSmsToCustomer(cs, previewMessage, SmsMethod.WHATSAPP, templateToRenderFresh = templateBody)
                                 }
                             },
-                            modifier = Modifier.weight(1f).testTag("sms_send_direct_button")
+                            modifier = Modifier.weight(1f).testTag("sms_send_whatsapp_button")
                         )
                     }
                     SecondaryActionButton(
@@ -324,23 +309,6 @@ fun SmsBulkScreen(
         SmsTemplateEngine.divideIntoBatches(eligible, settings.batchSizeLimit)
     }
 
-    val smsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            vm.createSmsBatch(
-                name = batchName,
-                recipientIds = eligible.map { it.customer.customer.id },
-                templateBody = templateBody,
-                method = SmsMethod.DIRECT_SMS
-            ) { newBatchId ->
-                onNavigate(BatchSmsRoute(newBatchId))
-            }
-        } else {
-            vm.postMessage(if (strings.isArabic) "صلاحية SEND_SMS مطلوبة للإرسال المباشر" else "SEND_SMS permission required for bulk direct SMS")
-        }
-    }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -424,28 +392,7 @@ fun SmsBulkScreen(
 
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrimaryActionButton(
-                            text = if (strings.isArabic) "تجهيز وإرسال بالدفعات (${batchDivision.totalBatches})" else "Prepare & Batch Send (${batchDivision.totalBatches})",
-                            icon = Icons.AutoMirrored.Filled.Send,
-                            enabled = eligible.isNotEmpty(),
-                            onClick = {
-                                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
-                                if (granted) {
-                                    vm.createSmsBatch(
-                                        name = batchName,
-                                        recipientIds = eligible.map { it.customer.customer.id },
-                                        templateBody = templateBody,
-                                        method = SmsMethod.DIRECT_SMS
-                                    ) { newBatchId ->
-                                        onNavigate(BatchSmsRoute(newBatchId))
-                                    }
-                                } else {
-                                    smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
-                                }
-                            },
-                            modifier = Modifier.weight(1f).testTag("bulk_direct_send_button")
-                        )
-                        SecondaryActionButton(
-                            text = if (strings.isArabic) "تجهيز بتطبيق SMS" else "Batch (SMS App)",
+                            text = if (strings.isArabic) "تجهيز بتطبيق SMS (${batchDivision.totalBatches})" else "Prepare SMS Batch (${batchDivision.totalBatches})",
                             icon = Icons.Default.Sms,
                             enabled = eligible.isNotEmpty(),
                             onClick = {
@@ -458,7 +405,23 @@ fun SmsBulkScreen(
                                     onNavigate(BatchSmsRoute(newBatchId))
                                 }
                             },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).testTag("bulk_sms_app_send_button")
+                        )
+                        SecondaryActionButton(
+                            text = if (strings.isArabic) "تجهيز لواتساب" else "Batch (WhatsApp)",
+                            icon = Icons.AutoMirrored.Filled.Send,
+                            enabled = eligible.isNotEmpty(),
+                            onClick = {
+                                vm.createSmsBatch(
+                                    name = batchName,
+                                    recipientIds = eligible.map { it.customer.customer.id },
+                                    templateBody = templateBody,
+                                    method = SmsMethod.WHATSAPP
+                                ) { newBatchId ->
+                                    onNavigate(BatchSmsRoute(newBatchId))
+                                }
+                            },
+                            modifier = Modifier.weight(1f).testTag("bulk_whatsapp_send_button")
                         )
                     }
                 }
@@ -698,21 +661,7 @@ fun SmsHubScreen(
     var inPhone by remember { mutableStateOf("") }
     var inName by remember { mutableStateOf("") }
     var inBody by remember { mutableStateOf("") }
-    var pendingScheduledDirect by remember { mutableStateOf<com.example.models.ScheduledMessageEntity?>(null) }
-    val context = LocalContext.current
     val isDefaultSms = remember { vm.smsService.isDefaultSmsApp() }
-
-    val scheduledSmsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val target = pendingScheduledDirect
-        pendingScheduledDirect = null
-        if (granted && target != null) {
-            vm.dispatchScheduledMessage(target, SmsMethod.DIRECT_SMS)
-        } else if (!granted) {
-            vm.postMessage(if (strings.isArabic) "صلاحية SEND_SMS مرفوضة، استخدم تطبيق الرسائل" else "SEND_SMS denied; use Messaging App method")
-        }
-    }
 
     val filteredLogs = remember(smsLogs, tab, search, catFilter) {
         smsLogs.filter { log ->
@@ -764,16 +713,16 @@ fun SmsHubScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(if (strings.isArabic) "تقييم وضع تطبيق SMS الافتراضي" else "Default SMS Role Evaluation", fontWeight = FontWeight.Bold)
                         StatusPill(
-                            if (isDefaultSms) "ROLE_SMS Held" else "App Intent + SEND_SMS",
+                            if (isDefaultSms) "ROLE_SMS Held" else "ACTION_SENDTO + WhatsApp",
                             if (isDefaultSms) semantic.success else MaterialTheme.colorScheme.primary,
                             (if (isDefaultSms) semantic.success else MaterialTheme.colorScheme.primary).copy(alpha = 0.14f)
                         )
                     }
                     Text(
                         text = if (strings.isArabic)
-                            "تتطلب صلاحية تطبيق الرسائل الافتراضي (RoleManager.ROLE_SMS) استقبال SMS_DELIVER و WAP_PUSH_DELIVER ومراجعة Google Play الصارمة. يعتمد التطبيق آمنين متوافقين: تطبيق الرسائل الرسمي (ACTION_SENDTO) والإرسال المباشر بالدفعات (≤20) بصلاحية SEND_SMS."
+                            "لا يطلب التطبيق صلاحية SEND_SMS أو دور تطبيق الرسائل الافتراضي، التزاماً بسياسة Google Play ومنع الإرسال الصامت. يفتح تطبيق الرسائل الرسمي (ACTION_SENDTO) أو واتساب لتأكيد المستخدم."
                         else
-                            "Becoming the device's Default SMS App (RoleManager.ROLE_SMS) requires full carrier SMS_DELIVER/MMS replacement and strict Play Store policy approval. Smart Ledger uses compliant ACTION_SENDTO + SEND_SMS batch sending (≤20 per batch).",
+                            "Smart Ledger omits SEND_SMS and ROLE_SMS per Google Play policy and user safety. All messages open Android Messaging (ACTION_SENDTO) or WhatsApp for explicit user approval.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -837,20 +786,12 @@ fun SmsHubScreen(
                                 Text(if (strings.isArabic) "تطبيق الرسائل" else "Messaging App")
                             }
                             Button(
-                                onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        vm.dispatchScheduledMessage(m, SmsMethod.DIRECT_SMS)
-                                    } else {
-                                        pendingScheduledDirect = m
-                                        scheduledSmsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
-                                    }
-                                },
-                                modifier = Modifier.weight(1f).testTag("send_scheduled_direct_${m.id}")
+                                onClick = { vm.dispatchScheduledMessage(m, SmsMethod.WHATSAPP) },
+                                modifier = Modifier.weight(1f).testTag("send_scheduled_whatsapp_${m.id}")
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Send, null)
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (strings.isArabic) "إرسال مباشر" else "Direct SMS")
+                                Text(if (strings.isArabic) "واتساب" else "WhatsApp")
                             }
                         }
                     }

@@ -67,6 +67,10 @@ object NotificationHelper {
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
+        val systemEnabled = runCatching {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }.getOrDefault(true)
+        if (!systemEnabled) return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 context,

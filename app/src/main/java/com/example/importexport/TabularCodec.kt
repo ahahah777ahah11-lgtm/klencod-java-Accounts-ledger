@@ -12,6 +12,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.OutputStream
 import java.nio.charset.Charset
+import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -24,7 +25,8 @@ data class TabularParseResult(
     val availableSections: List<String> = emptyList(),
     val selectedSection: String = "",
     val rawText: String = "",
-    val rawBytes: ByteArray? = null
+    val rawBytes: ByteArray? = null,
+    val fileSha256: String = ""
 )
 
 class TabularCodec(private val context: Context) {
@@ -47,7 +49,9 @@ class TabularCodec(private val context: Context) {
                 lowerName.endsWith(".xlsx") -> parseXlsx(bytes, fileName, selectedSection)
                 lowerName.endsWith(".xls") -> parseXls(bytes, fileName, selectedSection)
                 lowerName.endsWith(".json") -> parseJson(bytes, fileName, selectedSection)
-                else -> parseCsv(bytes, fileName)
+                lowerName.endsWith(".csv") || lowerName.endsWith(".tsv") || lowerName.endsWith(".txt") || !lowerName.contains('.') ->
+                    parseCsv(bytes, fileName)
+                else -> Result.failure(IllegalArgumentException("Unsupported tabular file format: $fileName"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -64,14 +68,7 @@ class TabularCodec(private val context: Context) {
         when (root) {
             is JSONArray -> arrayEntries["records"] = root
             is JSONObject -> {
-                val keys = root.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    val v = root.opt(k)
-                    if (v is JSONArray && v.length() > 0) {
-                        arrayEntries[k] = v
-                    }
-                }
+                collectJsonArraysRecursive(prefix = "", value = root, out = arrayEntries)
                 if (arrayEntries.isEmpty()) {
                     // Single record object
                     arrayEntries["record"] = JSONArray().apply { put(root) }
@@ -124,9 +121,36 @@ class TabularCodec(private val context: Context) {
                 rows = normalizedRows,
                 availableSections = sections,
                 selectedSection = activeSection,
-                rawBytes = bytes
+                rawBytes = bytes,
+                fileSha256 = sha256Hex(bytes)
             )
         )
+    }
+
+    private fun collectJsonArraysRecursive(
+        prefix: String,
+        value: Any?,
+        out: MutableMap<String, JSONArray>
+    ) {
+        when (value) {
+            is JSONObject -> {
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val path = if (prefix.isBlank()) k else "$prefix.$k"
+                    val child = value.opt(k)
+                    if (child is JSONArray && child.length() > 0) {
+                        out[path] = child
+                    } else if (child is JSONObject) {
+                        collectJsonArraysRecursive(path, child, out)
+                    }
+                }
+            }
+            is JSONArray -> {
+                val key = prefix.ifBlank { "records" }
+                if (value.length() > 0) out[key] = value
+            }
+        }
     }
 
     private fun flattenJsonObject(prefix: String, obj: JSONObject, out: MutableMap<String, String>) {
@@ -169,7 +193,16 @@ class TabularCodec(private val context: Context) {
             }
             rows.add(map)
         }
-        return Result.success(TabularParseResult(fileName, "CSV", header, rows))
+        return Result.success(
+            TabularParseResult(
+                fileName = fileName,
+                fileType = "CSV",
+                columns = header,
+                rows = rows,
+                rawBytes = bytes,
+                fileSha256 = sha256Hex(bytes)
+            )
+        )
     }
 
     fun parseXlsx(bytes: ByteArray, fileName: String, selectedSheet: String? = null): Result<TabularParseResult> {
@@ -220,7 +253,8 @@ class TabularCodec(private val context: Context) {
                 rows = rows,
                 availableSections = sheetEntries,
                 selectedSection = sheetEntryName,
-                rawBytes = bytes
+                rawBytes = bytes,
+                fileSha256 = sha256Hex(bytes)
             )
         )
     }
@@ -265,7 +299,8 @@ class TabularCodec(private val context: Context) {
                     rows = rows,
                     availableSections = sheetNames,
                     selectedSection = sheet.name,
-                    rawBytes = bytes
+                    rawBytes = bytes,
+                    fileSha256 = sha256Hex(bytes)
                 )
             )
         } finally {
@@ -532,4 +567,11 @@ class TabularCodec(private val context: Context) {
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
             .replace("'", "&apos;")
+
+    companion object {
+        fun sha256Hex(bytes: ByteArray): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+    }
 }

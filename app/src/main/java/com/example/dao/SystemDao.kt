@@ -4,7 +4,10 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import com.example.models.BackupHistoryEntity
+import com.example.models.ImportBatchAuditEntity
+import com.example.models.ImportBatchEntity
 import com.example.models.ImportHistoryEntity
 import com.example.models.NotificationItemEntity
 import com.example.models.NotificationPreferenceEntity
@@ -34,6 +37,43 @@ interface SystemDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertImportHistory(item: ImportHistoryEntity): Long
+
+    // Import Batches & Audits
+    @Query("SELECT * FROM import_batches ORDER BY importedAtMillis DESC")
+    fun observeImportBatches(): Flow<List<ImportBatchEntity>>
+
+    @Query("SELECT * FROM import_batches ORDER BY importedAtMillis DESC")
+    suspend fun getAllImportBatchesOnce(): List<ImportBatchEntity>
+
+    @Query("SELECT * FROM import_batches WHERE batchId = :batchId LIMIT 1")
+    suspend fun getImportBatchByBatchId(batchId: String): ImportBatchEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertImportBatch(batch: ImportBatchEntity): Long
+
+    @Update
+    suspend fun updateImportBatch(batch: ImportBatchEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllImportBatchesReplace(items: List<ImportBatchEntity>)
+
+    @Query("DELETE FROM import_batches")
+    suspend fun deleteAllImportBatches()
+
+    @Query("SELECT * FROM import_batch_audits ORDER BY timestampMillis DESC LIMIT 300")
+    fun observeImportBatchAudits(): Flow<List<ImportBatchAuditEntity>>
+
+    @Query("SELECT * FROM import_batch_audits ORDER BY id ASC")
+    suspend fun getAllImportBatchAuditsOnce(): List<ImportBatchAuditEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertImportBatchAudit(audit: ImportBatchAuditEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllImportBatchAuditsReplace(items: List<ImportBatchAuditEntity>)
+
+    @Query("DELETE FROM import_batch_audits")
+    suspend fun deleteAllImportBatchAudits()
 
     // Notifications History & Preferences
     @Query("SELECT * FROM notifications_history ORDER BY createdAtMillis DESC LIMIT 200")

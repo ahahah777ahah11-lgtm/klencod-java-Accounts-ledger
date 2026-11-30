@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.cloud.findActivity
 import com.example.database.AppDatabase
 import com.example.models.CategoryBudgetEntity
 import com.example.models.SmsMethod
@@ -83,20 +84,20 @@ fun SettingsScreen(
     val customers by vm.customerSummaries.collectAsStateWithLifecycle()
     val transactions by vm.allTransactions.collectAsStateWithLifecycle()
 
-    var storeName by remember(currentSettings) { mutableStateOf(currentSettings.storeName) }
-    var contactPhone by remember(currentSettings) { mutableStateOf(currentSettings.contactPhone) }
-    var currencyCode by remember(currentSettings) { mutableStateOf(currentSettings.defaultCurrencyCode) }
-    var allowCredit by remember(currentSettings) { mutableStateOf(currentSettings.allowCreditBalances) }
-    var graceDays by remember(currentSettings) { mutableStateOf(currentSettings.overdueDaysGrace.toString()) }
-    var reminderInterval by remember(currentSettings) { mutableStateOf(currentSettings.minReminderIntervalHours.toString()) }
-    var batchSizeText by remember(currentSettings) { mutableStateOf(currentSettings.batchSizeLimit.toString()) }
-    var daysBeforeText by remember(currentSettings) { mutableStateOf(currentSettings.reminderDaysBeforeDue.toString()) }
-    var maxRemindersText by remember(currentSettings) { mutableStateOf(currentSettings.maxReminderCount.toString()) }
-    var smsMethod by remember(currentSettings) { mutableStateOf(currentSettings.defaultSmsMethod) }
-    var themeMode by remember(currentSettings) { mutableStateOf(currentSettings.themeMode) }
-    var languageCode by remember(currentSettings) { mutableStateOf(currentSettings.languageCode) }
-    var accentTheme by remember(currentSettings) { mutableStateOf(currentSettings.accentTheme) }
-    var autoReminders by remember(currentSettings) { mutableStateOf(currentSettings.autoRemindersEnabled) }
+    var storeName by remember { mutableStateOf(currentSettings.storeName) }
+    var contactPhone by remember { mutableStateOf(currentSettings.contactPhone) }
+    var currencyCode by remember { mutableStateOf(currentSettings.defaultCurrencyCode) }
+    var allowCredit by remember { mutableStateOf(currentSettings.allowCreditBalances) }
+    var graceDays by remember { mutableStateOf(currentSettings.overdueDaysGrace.toString()) }
+    var reminderInterval by remember { mutableStateOf(currentSettings.minReminderIntervalHours.toString()) }
+    var batchSizeText by remember { mutableStateOf(currentSettings.batchSizeLimit.toString()) }
+    var daysBeforeText by remember { mutableStateOf(currentSettings.reminderDaysBeforeDue.toString()) }
+    var maxRemindersText by remember { mutableStateOf(currentSettings.maxReminderCount.toString()) }
+    var smsMethod by remember { mutableStateOf(currentSettings.defaultSmsMethod) }
+    var themeMode by remember { mutableStateOf(currentSettings.themeMode) }
+    var languageCode by remember { mutableStateOf(currentSettings.languageCode) }
+    var accentTheme by remember { mutableStateOf(currentSettings.accentTheme) }
+    var autoReminders by remember { mutableStateOf(currentSettings.autoRemindersEnabled) }
 
     val syncPrefs by vm.syncPreferences.collectAsStateWithLifecycle()
     val categoryBudgets by vm.categoryBudgets.collectAsStateWithLifecycle()
@@ -104,50 +105,83 @@ fun SettingsScreen(
     val currencySymbol = vm.currentCurrencySymbol()
     val biometricStatus = remember(context) { BiometricAuthHelper.checkBiometricStatus(context) }
 
-    var pinLockEnabled by remember(currentSettings) { mutableStateOf(currentSettings.pinLockEnabled) }
-    var biometricLockEnabled by remember(currentSettings) { mutableStateOf(currentSettings.biometricLockEnabled) }
-    var requireBiometricSensitive by remember(syncPrefs) { mutableStateOf(syncPrefs.requireBiometricForSensitiveActions) }
-    var requireBiometricDashboard by remember(syncPrefs) { mutableStateOf(syncPrefs.requireBiometricForDashboard) }
+    var pinLockEnabled by remember { mutableStateOf(currentSettings.pinLockEnabled) }
+    var biometricLockEnabled by remember { mutableStateOf(currentSettings.biometricLockEnabled) }
+    var requireBiometricSensitive by remember { mutableStateOf(syncPrefs.requireBiometricForSensitiveActions) }
+    var requireBiometricDashboard by remember { mutableStateOf(syncPrefs.requireBiometricForDashboard) }
     var newPinInput by remember { mutableStateOf("") }
+
+    var lastSyncedSettings by remember { mutableStateOf<com.example.models.SettingsEntity?>(null) }
 
     var budgetCategory by remember { mutableStateOf("Operating") }
     var budgetLimitText by remember { mutableStateOf("") }
     var budgetThresholdText by remember { mutableStateOf("80") }
 
-    var permRefreshTick by remember { mutableIntStateOf(0) }
-    val contactsGranted = remember(permRefreshTick) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-    }
-    val smsGranted = remember(permRefreshTick) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
-    }
-    val notifGranted = remember(permRefreshTick) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        } else true
+    val permissionUiState by vm.permissionUiState.collectAsStateWithLifecycle()
+    val contactsState = permissionUiState.stateFor(com.example.permissions.AppPermissionId.READ_CONTACTS)
+    val cameraState = permissionUiState.stateFor(com.example.permissions.AppPermissionId.CAMERA)
+    val notifState = permissionUiState.stateFor(com.example.permissions.AppPermissionId.POST_NOTIFICATIONS)
+    val activity = remember(context) { context.findActivity() }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, activity) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                vm.refreshPermissions(activity)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        permRefreshTick++
+    var lastRequestedPerm by remember { mutableStateOf<String?>(null) }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val p = lastRequestedPerm
+        lastRequestedPerm = null
+        if (p != null) {
+            vm.onPermissionResult(p, granted, activity)
+        } else {
+            vm.refreshPermissions(activity)
+        }
     }
 
     LaunchedEffect(currentSettings) {
-        storeName = currentSettings.storeName
-        contactPhone = currentSettings.contactPhone
-        currencyCode = currentSettings.defaultCurrencyCode
-        allowCredit = currentSettings.allowCreditBalances
-        graceDays = currentSettings.overdueDaysGrace.toString()
-        reminderInterval = currentSettings.minReminderIntervalHours.toString()
-        batchSizeText = currentSettings.batchSizeLimit.toString()
-        daysBeforeText = currentSettings.reminderDaysBeforeDue.toString()
-        maxRemindersText = currentSettings.maxReminderCount.toString()
-        smsMethod = currentSettings.defaultSmsMethod
-        themeMode = currentSettings.themeMode
-        languageCode = currentSettings.languageCode
-        accentTheme = currentSettings.accentTheme
-        autoReminders = currentSettings.autoRemindersEnabled
-        pinLockEnabled = currentSettings.pinLockEnabled
-        biometricLockEnabled = currentSettings.biometricLockEnabled
+        val prev = lastSyncedSettings
+        if (prev == null) {
+            storeName = currentSettings.storeName
+            contactPhone = currentSettings.contactPhone
+            currencyCode = currentSettings.defaultCurrencyCode
+            allowCredit = currentSettings.allowCreditBalances
+            graceDays = currentSettings.overdueDaysGrace.toString()
+            reminderInterval = currentSettings.minReminderIntervalHours.toString()
+            batchSizeText = currentSettings.batchSizeLimit.toString()
+            daysBeforeText = currentSettings.reminderDaysBeforeDue.toString()
+            maxRemindersText = currentSettings.maxReminderCount.toString()
+            smsMethod = currentSettings.defaultSmsMethod
+            themeMode = currentSettings.themeMode
+            languageCode = currentSettings.languageCode
+            accentTheme = currentSettings.accentTheme
+            autoReminders = currentSettings.autoRemindersEnabled
+            pinLockEnabled = currentSettings.pinLockEnabled
+            biometricLockEnabled = currentSettings.biometricLockEnabled
+        } else {
+            if (currentSettings.storeName != prev.storeName) storeName = currentSettings.storeName
+            if (currentSettings.contactPhone != prev.contactPhone) contactPhone = currentSettings.contactPhone
+            if (currentSettings.defaultCurrencyCode != prev.defaultCurrencyCode) currencyCode = currentSettings.defaultCurrencyCode
+            if (currentSettings.allowCreditBalances != prev.allowCreditBalances) allowCredit = currentSettings.allowCreditBalances
+            if (currentSettings.overdueDaysGrace != prev.overdueDaysGrace) graceDays = currentSettings.overdueDaysGrace.toString()
+            if (currentSettings.minReminderIntervalHours != prev.minReminderIntervalHours) reminderInterval = currentSettings.minReminderIntervalHours.toString()
+            if (currentSettings.batchSizeLimit != prev.batchSizeLimit) batchSizeText = currentSettings.batchSizeLimit.toString()
+            if (currentSettings.reminderDaysBeforeDue != prev.reminderDaysBeforeDue) daysBeforeText = currentSettings.reminderDaysBeforeDue.toString()
+            if (currentSettings.maxReminderCount != prev.maxReminderCount) maxRemindersText = currentSettings.maxReminderCount.toString()
+            if (currentSettings.defaultSmsMethod != prev.defaultSmsMethod) smsMethod = currentSettings.defaultSmsMethod
+            if (currentSettings.themeMode != prev.themeMode) themeMode = currentSettings.themeMode
+            if (currentSettings.languageCode != prev.languageCode) languageCode = currentSettings.languageCode
+            if (currentSettings.accentTheme != prev.accentTheme) accentTheme = currentSettings.accentTheme
+            if (currentSettings.autoRemindersEnabled != prev.autoRemindersEnabled) autoReminders = currentSettings.autoRemindersEnabled
+            if (currentSettings.pinLockEnabled != prev.pinLockEnabled) pinLockEnabled = currentSettings.pinLockEnabled
+            if (currentSettings.biometricLockEnabled != prev.biometricLockEnabled) biometricLockEnabled = currentSettings.biometricLockEnabled
+        }
+        lastSyncedSettings = currentSettings
     }
     LaunchedEffect(syncPrefs) {
         requireBiometricSensitive = syncPrefs.requireBiometricForSensitiveActions
@@ -282,10 +316,18 @@ fun SettingsScreen(
             LedgerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(if (strings.isArabic) "9-11. الرسائل (SMS) والدفعات والتذكيرات والإشعارات" else "9-11. SMS, Batches, Reminders & Notifications", fontWeight = FontWeight.Bold)
-                    Text(if (strings.isArabic) "طريقة إرسال SMS الافتراضية" else "Default SMS Method", style = MaterialTheme.typography.labelLarge)
+                    Text(if (strings.isArabic) "طريقة المراسلة الافتراضية" else "Default Messaging Method", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = smsMethod == SmsMethod.INTENT_APP.name, onClick = { smsMethod = SmsMethod.INTENT_APP.name }, label = { Text(if (strings.isArabic) "تطبيق الرسائل" else "Messaging App") })
-                        FilterChip(selected = smsMethod == SmsMethod.DIRECT_SMS.name, onClick = { smsMethod = SmsMethod.DIRECT_SMS.name }, label = { Text(if (strings.isArabic) "إرسال مباشر" else "Direct SMS") })
+                        FilterChip(
+                            selected = smsMethod != SmsMethod.WHATSAPP.name,
+                            onClick = { smsMethod = SmsMethod.INTENT_APP.name },
+                            label = { Text(if (strings.isArabic) "تطبيق الرسائل (SMS)" else "Messaging App") }
+                        )
+                        FilterChip(
+                            selected = smsMethod == SmsMethod.WHATSAPP.name,
+                            onClick = { smsMethod = SmsMethod.WHATSAPP.name },
+                            label = { Text(if (strings.isArabic) "واتساب (WhatsApp)" else "WhatsApp") }
+                        )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(batchSizeText, { batchSizeText = it }, label = { Text(if (strings.isArabic) "حجم الدفعة (≤20)" else "Batch Size (≤20)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
@@ -515,15 +557,54 @@ fun SettingsScreen(
             LedgerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (strings.isArabic) "13-16. الصلاحيات، النسخ السحابي، الاستيراد والسجلات" else "13-16. Permissions, Cloud Backup, Import & Logs", fontWeight = FontWeight.Bold)
-                    PermissionRow("READ_CONTACTS", contactsGranted, semantic.success, semantic.warning) {
-                        permLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    PermissionRow(
+                        name = "READ_CONTACTS",
+                        granted = contactsState?.isGrantedOrAutoAllowed == true,
+                        permanentlyDenied = contactsState?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED,
+                        okColor = semantic.success,
+                        warnColor = semantic.warning,
+                        dangerColor = semantic.danger
+                    ) {
+                        if (contactsState?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED) {
+                            com.example.permissions.AndroidSettingsManager.openAppSettings(context)
+                        } else {
+                            lastRequestedPerm = Manifest.permission.READ_CONTACTS
+                            vm.markPermissionRequested(Manifest.permission.READ_CONTACTS)
+                            permLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }
                     }
-                    PermissionRow("SEND_SMS", smsGranted, semantic.success, semantic.warning) {
-                        permLauncher.launch(Manifest.permission.SEND_SMS)
+                    PermissionRow(
+                        name = "CAMERA",
+                        granted = cameraState?.isGrantedOrAutoAllowed == true,
+                        permanentlyDenied = cameraState?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED,
+                        okColor = semantic.success,
+                        warnColor = semantic.warning,
+                        dangerColor = semantic.danger
+                    ) {
+                        if (cameraState?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED) {
+                            com.example.permissions.AndroidSettingsManager.openAppSettings(context)
+                        } else {
+                            lastRequestedPerm = Manifest.permission.CAMERA
+                            vm.markPermissionRequested(Manifest.permission.CAMERA)
+                            permLauncher.launch(Manifest.permission.CAMERA)
+                        }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        PermissionRow("POST_NOTIFICATIONS", notifGranted, semantic.success, semantic.warning) {
-                            permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        PermissionRow(
+                            name = "POST_NOTIFICATIONS",
+                            granted = notifState?.isGrantedOrAutoAllowed == true,
+                            permanentlyDenied = notifState?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED,
+                            okColor = semantic.success,
+                            warnColor = semantic.warning,
+                            dangerColor = semantic.danger
+                        ) {
+                            if (notifState?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED) {
+                                com.example.permissions.AndroidSettingsManager.openNotificationSettings(context)
+                            } else {
+                                lastRequestedPerm = Manifest.permission.POST_NOTIFICATIONS
+                                vm.markPermissionRequested(Manifest.permission.POST_NOTIFICATIONS)
+                                permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
                         }
                     }
                     PrimaryActionButton(
@@ -540,9 +621,7 @@ fun SettingsScreen(
                         SecondaryActionButton(strings.importLogs, onClick = { onNavigate(ImportLogsRoute) }, modifier = Modifier.weight(1f))
                     }
                     OutlinedButton(
-                        onClick = {
-                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
-                        },
+                        onClick = { com.example.permissions.AndroidSettingsManager.openAppSettings(context) },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (strings.isArabic) "فتح إعدادات صلاحيات النظام" else "Open App System Permissions") }
                 }
@@ -555,7 +634,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(if (strings.isArabic) "17. معلومات التطبيق وقاعدة البيانات" else "17. Database & App Information", fontWeight = FontWeight.Bold)
                     Text("${strings.totalCustomers}: ${customers.size} | ${strings.transactionHistory}: ${transactions.size}")
-                    Text("SQLite DB Size: ${dbFileSizeKb} KB (Schema v3)")
+                    Text("SQLite DB Size: ${dbFileSizeKb} KB (Schema v${AppDatabase.DATABASE_VERSION})")
                     Text("Package: ${BuildConfig.APPLICATION_ID}")
                     Text("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                 }
@@ -568,20 +647,30 @@ fun SettingsScreen(
 private fun PermissionRow(
     name: String,
     granted: Boolean,
+    permanentlyDenied: Boolean,
     okColor: androidx.compose.ui.graphics.Color,
     warnColor: androidx.compose.ui.graphics.Color,
+    dangerColor: androidx.compose.ui.graphics.Color,
     onRequest: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(name, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val (label, col) = when {
+                granted -> (if (strings.isArabic) "ممنوحة" else "Granted") to okColor
+                permanentlyDenied -> (if (strings.isArabic) "مرفوضة نهائياً" else "Perm. Denied") to dangerColor
+                else -> (if (strings.isArabic) "غير ممنوحة" else "Denied") to warnColor
+            }
             StatusPill(
-                text = if (granted) "Granted" else "Not Granted",
-                textColor = if (granted) okColor else warnColor,
-                backgroundColor = (if (granted) okColor else warnColor).copy(alpha = 0.14f)
+                text = label,
+                textColor = col,
+                backgroundColor = col.copy(alpha = 0.14f)
             )
             if (!granted) {
-                OutlinedButton(onClick = onRequest) { Text("Grant") }
+                OutlinedButton(onClick = onRequest) {
+                    Text(if (permanentlyDenied) (if (strings.isArabic) "الإعدادات" else "Settings") else (if (strings.isArabic) "منح" else "Grant"))
+                }
             }
         }
     }

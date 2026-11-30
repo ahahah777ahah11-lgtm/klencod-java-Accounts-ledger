@@ -158,7 +158,16 @@ class DatabaseSchemaValidator(private val appDb: AppDatabase) {
                 )
             )
 
-            val requiredTables = setOf("customers", "debts", "payments", "transactions", "invoices", "import_history")
+            val requiredTables = setOf(
+                "customers",
+                "debts",
+                "payments",
+                "transactions",
+                "invoices",
+                "import_history",
+                "import_batches",
+                "import_batch_audits"
+            )
             val presentTables = mutableSetOf<String>()
             roomDb.query("SELECT name FROM sqlite_master WHERE type='table'").use { tc ->
                 while (tc.moveToNext()) presentTables.add(tc.getString(0).lowercase())
@@ -212,7 +221,8 @@ class DatabaseSchemaValidator(private val appDb: AppDatabase) {
 
     fun validateBeforeMerge(
         preview: ImportPreviewResult,
-        sqliteInspection: SqliteInspection? = null
+        sqliteInspection: SqliteInspection? = null,
+        allowUneditedPdfReview: Boolean = true
     ): SchemaValidationReport {
         val checks = mutableListOf<SchemaCheckItem>()
 
@@ -280,7 +290,45 @@ class DatabaseSchemaValidator(private val appDb: AppDatabase) {
             )
         )
 
-        // 6. Valid importable rows threshold
+        // 6. Currency code sanity check
+        val badCurrencyRows = preview.parsedRows.filter { r ->
+            val code = r.currencyCode.trim()
+            code.isNotBlank() && !Regex("""^[A-Za-z]{3}$""").matches(code)
+        }
+        checks.add(
+            SchemaCheckItem(
+                checkName = "Currency Code Preservation Check",
+                passed = badCurrencyRows.isEmpty(),
+                severity = if (badCurrencyRows.isEmpty()) ValidationSeverity.PASS else ValidationSeverity.WARNING,
+                details = if (badCurrencyRows.isEmpty()) {
+                    "Currency codes are valid 3-letter ISO codes or inherited from ledger default."
+                } else {
+                    "Non-standard currency codes at row(s): ${badCurrencyRows.take(5).joinToString { "#${it.rowIndex}(${it.currencyCode})" }}"
+                }
+            )
+        )
+
+        // 7. PDF / OCR Manual Review gate
+        val unreviewedPdfRows = preview.parsedRows.filter {
+            it.isValid && it.requiresManualReview && !it.isManuallyEditedInPreview
+        }
+        val reviewGatePassed = allowUneditedPdfReview || unreviewedPdfRows.isEmpty()
+        checks.add(
+            SchemaCheckItem(
+                checkName = "PDF/OCR Manual Review Confirmation",
+                passed = reviewGatePassed,
+                severity = if (reviewGatePassed) ValidationSeverity.PASS else ValidationSeverity.CRITICAL_ERROR,
+                details = if (unreviewedPdfRows.isEmpty()) {
+                    "All extracted rows reviewed."
+                } else if (allowUneditedPdfReview) {
+                    "${unreviewedPdfRows.size} PDF/OCR row(s) confirmed by user for import."
+                } else {
+                    "${unreviewedPdfRows.size} PDF/OCR row(s) require manual review/confirmation before import."
+                }
+            )
+        )
+
+        // 8. Valid importable rows threshold
         val hasValidRows = preview.validCount > 0
         checks.add(
             SchemaCheckItem(
@@ -321,7 +369,7 @@ class DatabaseSchemaValidator(private val appDb: AppDatabase) {
 
     /**
      * Post-merge check executed inside Room's transaction before commit so any structural
-     * anomaly aborts cleanly and rolls back the merge.
+     * or foreign-key anomaly aborts cleanly and rolls back the merge.
      */
     fun verifyPostMergeRoomIntegrity() {
         val db = appDb.openHelper.writableDatabase
@@ -331,6 +379,14 @@ class DatabaseSchemaValidator(private val appDb: AppDatabase) {
                 if (!res.equals("ok", ignoreCase = true)) {
                     throw IllegalStateException("Post-merge Room integrity check failed: $res")
                 }
+            }
+        }
+        db.query("PRAGMA foreign_key_check").use { fk ->
+            if (fk.moveToFirst()) {
+                val table = fk.getString(0).orEmpty()
+                val rowId = fk.getLong(1)
+                val parent = fk.getString(2).orEmpty()
+                throw IllegalStateException("Post-merge foreign key violation in $table(rowid=$rowId)->$parent")
             }
         }
     }

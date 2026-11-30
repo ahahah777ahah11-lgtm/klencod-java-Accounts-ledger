@@ -1,9 +1,14 @@
 package com.example.importexport
 
 import android.net.Uri
+import com.example.backup.BackupManager
 import com.example.database.AppDatabase
+import com.example.models.BatchDeletionResult
+import com.example.models.BatchProtectionReport
+import com.example.models.BatchProtectionResolution
 import com.example.models.DuplicateAction
 import com.example.models.ImportHistoryEntity
+import com.example.models.ImportMode
 import com.example.models.ImportPreviewResult
 import com.example.models.ImportReport
 import com.example.ocr.OcrExtractedInvoice
@@ -15,8 +20,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Unified Room-backed data import service that handles SQLite databases, CSV, Excel (XLSX/XLS),
- * JSON, PDF documents, and ML Kit OCR extracted records, enforcing DatabaseSchemaValidator
- * checks before merging into AppDatabase.
+ * JSON, PDF documents, and ML Kit OCR extracted records, enforcing DatabaseSchemaValidator,
+ * mandatory verified backups, and ImportBatchProtectionEngine checks before merging into AppDatabase.
  */
 class DataImportService(
     private val db: AppDatabase,
@@ -26,7 +31,9 @@ class DataImportService(
     val documentExtractor: DocumentImportExtractor,
     val ocrModule: PaperInvoiceOcrModule,
     val schemaValidator: DatabaseSchemaValidator,
-    val importEngine: ImportEngine
+    val importEngine: ImportEngine,
+    val backupManager: BackupManager? = null,
+    val protectionEngine: ImportBatchProtectionEngine = ImportBatchProtectionEngine(db, repository)
 ) {
 
     suspend fun inspectAndBuildSqlitePreview(uri: Uri, fileName: String): Result<Pair<SqliteInspection, ImportPreviewResult>> {
@@ -46,7 +53,8 @@ class DataImportService(
             selectedTable = tableName,
             columns = cols,
             rawRows = rows,
-            columnMapping = mapping
+            columnMapping = mapping,
+            sourceFileSha256 = insp.fileSha256
         )
         return Result.success(preview)
     }
@@ -63,7 +71,8 @@ class DataImportService(
                 selectedTable = "RELATIONAL_ALL",
                 columns = cols,
                 rawRows = rows,
-                columnMapping = mapping
+                columnMapping = mapping,
+                sourceFileSha256 = insp.fileSha256
             )
         )
     }
@@ -80,9 +89,28 @@ class DataImportService(
             columns = parsed.columns,
             rawRows = parsed.rows,
             columnMapping = mapping,
-            rawExtractedText = parsed.rawText
+            rawExtractedText = parsed.rawText,
+            sourceFileSha256 = parsed.fileSha256
         )
         return Result.success(parsed to preview)
+    }
+
+    suspend fun inspectPdfUri(uri: Uri, fileName: String): Result<Pair<DocumentExtractionResult, ImportPreviewResult>> {
+        val doc = withContext(Dispatchers.IO) { documentExtractor.extractPdfUri(uri, fileName) }
+            .getOrElse { return Result.failure(it) }
+        val mapping = importEngine.autoMapColumns(doc.columns)
+        val preview = importEngine.buildPreview(
+            fileName = doc.fileName,
+            fileType = "PDF",
+            availableTables = emptyList(),
+            selectedTable = if (doc.usedOcrFallback) "PDF_OCR" else "PDF_TEXT",
+            columns = doc.columns,
+            rawRows = doc.rows,
+            columnMapping = mapping,
+            rawExtractedText = doc.rawText,
+            sourceFileSha256 = doc.fileSha256
+        )
+        return Result.success(doc to preview)
     }
 
     suspend fun processOcrUriToPreview(uri: Uri, fileName: String): Result<Pair<OcrStructuredResult, ImportPreviewResult>> {
@@ -105,11 +133,37 @@ class DataImportService(
         )
     }
 
+    suspend fun analyzeBatchProtection(batchId: String, operationType: String = "DELETE"): BatchProtectionReport =
+        withContext(Dispatchers.IO) {
+            protectionEngine.analyzeBatchProtection(batchId, operationType)
+        }
+
+    suspend fun deleteImportBatchSafely(
+        batchId: String,
+        userConfirmed: Boolean,
+        resolution: BatchProtectionResolution = BatchProtectionResolution.KEEP_PROTECTED_REPLACE_REST
+    ): BatchDeletionResult {
+        val bm = backupManager
+            ?: return BatchDeletionResult(
+                batchId = batchId,
+                success = false,
+                message = "BackupManager is required before batch deletion."
+            )
+        return protectionEngine.deleteBatchSafely(
+            batchId = batchId,
+            backupManager = bm,
+            userConfirmed = userConfirmed,
+            resolution = resolution,
+            postMergeValidator = { schemaValidator.verifyPostMergeRoomIntegrity() }
+        )
+    }
+
     suspend fun validateBeforeMerge(
         preview: ImportPreviewResult,
-        sqliteInspection: SqliteInspection? = null
+        sqliteInspection: SqliteInspection? = null,
+        allowUneditedPdfReview: Boolean = true
     ): SchemaValidationReport = withContext(Dispatchers.IO) {
-        schemaValidator.validateBeforeMerge(preview, sqliteInspection)
+        schemaValidator.validateBeforeMerge(preview, sqliteInspection, allowUneditedPdfReview)
     }
 
     /**
@@ -120,9 +174,14 @@ class DataImportService(
         preview: ImportPreviewResult,
         defaultCurrencyCode: String,
         defaultDuplicateAction: DuplicateAction? = null,
-        sqliteInspection: SqliteInspection? = null
+        sqliteInspection: SqliteInspection? = null,
+        importMode: ImportMode = ImportMode.ADD_NEW,
+        targetReplaceBatchId: String? = null,
+        conflictResolution: BatchProtectionResolution = BatchProtectionResolution.KEEP_PROTECTED_REPLACE_REST,
+        allowUneditedPdfReview: Boolean = true,
+        userConfirmedBatchAction: Boolean = true
     ): Pair<SchemaValidationReport, ImportReport> {
-        val validation = validateBeforeMerge(preview, sqliteInspection)
+        val validation = validateBeforeMerge(preview, sqliteInspection, allowUneditedPdfReview)
         if (!validation.isSafeToMerge) {
             db.systemDao().insertImportHistory(
                 ImportHistoryEntity(
@@ -152,7 +211,13 @@ class DataImportService(
             preview = preview,
             defaultCurrencyCode = defaultCurrencyCode,
             defaultDuplicateAction = defaultDuplicateAction,
-            postMergeValidator = { schemaValidator.verifyPostMergeRoomIntegrity() }
+            postMergeValidator = { schemaValidator.verifyPostMergeRoomIntegrity() },
+            importMode = importMode,
+            targetReplaceBatchId = targetReplaceBatchId,
+            conflictResolution = conflictResolution,
+            backupManager = backupManager,
+            protectionEngine = protectionEngine,
+            userConfirmedBatchAction = userConfirmedBatchAction
         )
         return validation to report
     }

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -28,9 +29,11 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,11 +44,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.cloud.findActivity
 import com.example.ocr.OcrDocumentKind
+import com.example.permissions.AndroidSettingsManager
+import com.example.permissions.AppPermissionId
+import com.example.permissions.PermissionGrantStatus
 import com.example.ui.MainViewModel
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyStateCard
@@ -70,12 +81,48 @@ fun OcrScannerScreen(
     val importReport by vm.lastImportReport.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val permState by vm.permissionUiState.collectAsStateWithLifecycle()
+    val cameraPermState = permState.stateFor(AppPermissionId.CAMERA)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.refreshPermissions(activity)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captured ->
         val uri = pendingCameraUri
         if (captured && uri != null) {
             vm.scanPaperDocumentUri(uri, "camera_invoice_${System.currentTimeMillis()}.jpg")
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val item = vm.onPermissionResult(Manifest.permission.CAMERA, granted, activity)
+        if (granted) {
+            vm.suppressNextBackgroundLock()
+            val uri = vm.createOcrCameraCaptureUri()
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            val permDenied = item?.status == PermissionGrantStatus.PERMANENTLY_DENIED
+            vm.postMessage(
+                if (strings.isArabic) {
+                    if (permDenied) "تم رفض صلاحية الكاميرا نهائياً؛ يمكنك اختيار صورة من المعرض أو فتح الإعدادات."
+                    else "تم رفض صلاحية الكاميرا؛ استخدم المعرض أو الإدخال اليدوي."
+                } else {
+                    if (permDenied) "Camera permanently denied; use Photo Picker, manual invoice entry, or App Settings."
+                    else "Camera permission denied; use Gallery Photo Picker or Manual Invoice entry."
+                }
+            )
         }
     }
 
@@ -133,14 +180,30 @@ fun OcrScannerScreen(
         item {
             LedgerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val hasCamHardware = cameraPermState?.isHardwareSupported != false
                     PrimaryActionButton(
                         text = if (strings.isArabic) "التقاط صورة بالكاميرا (OCR)" else "Capture Paper Invoice (Camera)",
                         icon = Icons.Default.CameraAlt,
+                        enabled = hasCamHardware,
                         onClick = {
-                            vm.suppressNextBackgroundLock()
-                            val uri = vm.createOcrCameraCaptureUri()
-                            pendingCameraUri = uri
-                            cameraLauncher.launch(uri)
+                            when {
+                                !vm.permissionManager.hasCameraHardware() -> {
+                                    vm.postMessage(if (strings.isArabic) "لا توجد كاميرا متاحة على هذا الجهاز" else "No camera hardware available on this device")
+                                }
+                                vm.permissionManager.hasCameraPermission() -> {
+                                    vm.suppressNextBackgroundLock()
+                                    val uri = vm.createOcrCameraCaptureUri()
+                                    pendingCameraUri = uri
+                                    cameraLauncher.launch(uri)
+                                }
+                                cameraPermState?.status == PermissionGrantStatus.PERMANENTLY_DENIED -> {
+                                    vm.postMessage(if (strings.isArabic) "صلاحية الكاميرا مرفوضة نهائياً؛ افتح الإعدادات أو أنشئ الفاتورة يدوياً." else "Camera permission permanently denied; open Android Settings or enter invoice manually.")
+                                }
+                                else -> {
+                                    vm.markPermissionRequested(Manifest.permission.CAMERA)
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            }
                         },
                         modifier = Modifier.fillMaxWidth().testTag("ocr_camera_capture_button")
                     )
@@ -155,6 +218,33 @@ fun OcrScannerScreen(
                         },
                         modifier = Modifier.fillMaxWidth().testTag("ocr_gallery_pick_button")
                     )
+                    if (!hasCamHardware || cameraPermState?.status == PermissionGrantStatus.PERMANENTLY_DENIED) {
+                        StatusPill(
+                            text = if (!hasCamHardware) {
+                                if (strings.isArabic) "الكاميرا غير متوفرة — استخدم المعرض أو الإدخال اليدوي" else "No camera hardware — use Photo Picker or Manual Entry"
+                            } else {
+                                if (strings.isArabic) "صلاحية الكاميرا مرفوضة نهائياً" else "Camera permission permanently denied"
+                            },
+                            textColor = semantic.warning,
+                            backgroundColor = semantic.warningContainer
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (cameraPermState?.status == PermissionGrantStatus.PERMANENTLY_DENIED) {
+                                OutlinedButton(
+                                    onClick = { AndroidSettingsManager.openAppSettings(context) },
+                                    modifier = Modifier.weight(1f).testTag("ocr_camera_settings_btn")
+                                ) {
+                                    Text(if (strings.isArabic) "فتح الإعدادات" else "Open Settings")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { onNavigate(InvoicesRoute(openNewForm = true)) },
+                                modifier = Modifier.weight(1f).testTag("ocr_manual_invoice_fallback_btn")
+                            ) {
+                                Text(if (strings.isArabic) "إدخال فاتورة يدوياً" else "Manual Invoice")
+                            }
+                        }
+                    }
                 }
             }
         }

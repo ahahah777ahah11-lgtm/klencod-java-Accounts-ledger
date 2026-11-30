@@ -185,6 +185,72 @@ interface AccountingDao {
     @Query("SELECT COUNT(*) FROM adjustments WHERE customerId = :customerId")
     suspend fun countAdjustmentsForCustomer(customerId: Long): Int
 
+    @Query("SELECT * FROM transactions WHERE importBatchId = :batchId ORDER BY id ASC")
+    suspend fun getTransactionsByImportBatch(batchId: String): List<TransactionEntity>
+
+    @Query("SELECT * FROM debts WHERE importBatchId = :batchId ORDER BY id ASC")
+    suspend fun getDebtsByImportBatch(batchId: String): List<DebtEntity>
+
+    @Query("SELECT * FROM payments WHERE importBatchId = :batchId ORDER BY id ASC")
+    suspend fun getPaymentsByImportBatch(batchId: String): List<PaymentEntity>
+
+    @Query("SELECT * FROM opening_balances WHERE importBatchId = :batchId ORDER BY id ASC")
+    suspend fun getOpeningBalancesByImportBatch(batchId: String): List<OpeningBalanceEntity>
+
+    @Query("SELECT * FROM adjustments WHERE importBatchId = :batchId ORDER BY id ASC")
+    suspend fun getAdjustmentsByImportBatch(batchId: String): List<AdjustmentEntity>
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE customerId = :customerId AND importBatchId != :batchId")
+    suspend fun countTransactionsForCustomerNotInBatch(customerId: Long, batchId: String): Int
+
+    @Query("SELECT COUNT(*) FROM debts WHERE customerId = :customerId AND importBatchId != :batchId")
+    suspend fun countDebtsForCustomerNotInBatch(customerId: Long, batchId: String): Int
+
+    @Query("SELECT COUNT(*) FROM payments WHERE customerId = :customerId AND importBatchId != :batchId")
+    suspend fun countPaymentsForCustomerNotInBatch(customerId: Long, batchId: String): Int
+
+    @Query("SELECT COUNT(*) FROM opening_balances WHERE customerId = :customerId AND importBatchId != :batchId")
+    suspend fun countOpeningBalancesForCustomerNotInBatch(customerId: Long, batchId: String): Int
+
+    @Query("SELECT COUNT(*) FROM adjustments WHERE customerId = :customerId AND importBatchId != :batchId")
+    suspend fun countAdjustmentsForCustomerNotInBatch(customerId: Long, batchId: String): Int
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE customerId = :customerId AND (importBatchId = '' OR isManuallyModified = 1)")
+    suspend fun countManualTransactionsForCustomer(customerId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE customerId = :customerId AND importBatchId != '' AND importBatchId != :batchId")
+    suspend fun countOtherBatchTransactionsForCustomer(customerId: Long, batchId: String): Int
+
+    @Query("UPDATE debts SET isManuallyModified = 1 WHERE id = :id")
+    suspend fun markDebtManuallyModified(id: Long)
+
+    @Query("UPDATE payments SET isManuallyModified = 1 WHERE id = :id")
+    suspend fun markPaymentManuallyModified(id: Long)
+
+    @Query("UPDATE opening_balances SET isManuallyModified = 1 WHERE id = :id")
+    suspend fun markOpeningBalanceManuallyModified(id: Long)
+
+    @Query("UPDATE adjustments SET isManuallyModified = 1 WHERE id = :id")
+    suspend fun markAdjustmentManuallyModified(id: Long)
+
+    @Query("UPDATE transactions SET isManuallyModified = 1 WHERE id = :id")
+    suspend fun markTransactionManuallyModified(id: Long)
+
+    @Query("UPDATE transactions SET importBatchId = '' WHERE id = :id")
+    suspend fun clearBatchOnTransaction(id: Long)
+
+    @Query("UPDATE debts SET importBatchId = '' WHERE id = :id")
+    suspend fun clearBatchOnDebt(id: Long)
+
+    @Query("UPDATE payments SET importBatchId = '' WHERE id = :id")
+    suspend fun clearBatchOnPayment(id: Long)
+
+    @Query("UPDATE opening_balances SET importBatchId = '' WHERE id = :id")
+    suspend fun clearBatchOnOpeningBalance(id: Long)
+
+    @Query("UPDATE adjustments SET importBatchId = '' WHERE id = :id")
+    suspend fun clearBatchOnAdjustment(id: Long)
+
     @Query("DELETE FROM transactions")
     suspend fun deleteAllTransactions()
 

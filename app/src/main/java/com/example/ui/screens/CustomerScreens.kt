@@ -7,6 +7,7 @@ import android.provider.ContactsContract
 import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.cloud.findActivity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -629,11 +630,28 @@ fun AddEditCustomerScreen(
         }
     }
 
+    val permUiState by vm.permissionUiState.collectAsStateWithLifecycle()
+    val contactsPermState = permUiState.stateFor(com.example.permissions.AppPermissionId.READ_CONTACTS)
+
     val contactPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) contactPickerLauncher.launch(null)
-        else vm.postMessage(if (strings.isArabic) "يرجى منح صلاحية جهات الاتصال للاختيار" else "Contacts permission required to pick a contact")
+        val activity = context.findActivity()
+        val updated = vm.onPermissionResult(Manifest.permission.READ_CONTACTS, granted, activity)
+        if (granted) {
+            contactPickerLauncher.launch(null)
+        } else {
+            val permDenied = updated?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED
+            vm.postMessage(
+                if (strings.isArabic) {
+                    if (permDenied) "صلاحية جهات الاتصال مرفوضة نهائياً؛ يمكنك الإدخال يدوياً أو فتح الإعدادات."
+                    else "يرجى منح صلاحية جهات الاتصال للاختيار أو أدخل البيانات يدوياً."
+                } else {
+                    if (permDenied) "Contacts permission permanently denied; enter manually or enable in Android Settings."
+                    else "Contacts permission denied; enter customer details manually."
+                }
+            )
+        }
     }
 
     fun performSave() {
@@ -702,10 +720,18 @@ fun AddEditCustomerScreen(
                         )
                         IconButton(
                             onClick = {
-                                val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-                                if (hasPerm) contactPickerLauncher.launch(null)
-                                else contactPermLauncher.launch(Manifest.permission.READ_CONTACTS)
-                            }
+                                when {
+                                    vm.permissionManager.hasContactsPermission() -> contactPickerLauncher.launch(null)
+                                    contactsPermState?.status == com.example.permissions.PermissionGrantStatus.PERMANENTLY_DENIED -> {
+                                        com.example.permissions.AndroidSettingsManager.openAppSettings(context)
+                                    }
+                                    else -> {
+                                        vm.markPermissionRequested(Manifest.permission.READ_CONTACTS)
+                                        contactPermLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("customer_pick_contact_btn")
                         ) {
                             Icon(Icons.Default.Contacts, contentDescription = "Pick Contact", tint = MaterialTheme.colorScheme.primary)
                         }
