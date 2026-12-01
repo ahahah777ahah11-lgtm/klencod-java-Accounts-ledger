@@ -25,7 +25,9 @@ data class CloudSyncPreferences(
     val lastFirestoreSyncMillis: Long = 0L,
     val lastDriveSyncMillis: Long = 0L,
     val lastCloudSyncStatus: String = "",
-    val driveAccountEmail: String = ""
+    val driveAccountEmail: String = "",
+    val merchantAddress: String = "",
+    val merchantLogoPath: String = ""
 )
 
 class SyncPreferencesStore(private val context: Context) {
@@ -43,6 +45,8 @@ class SyncPreferencesStore(private val context: Context) {
         val LAST_DRIVE_SYNC = longPreferencesKey("last_drive_sync_millis")
         val LAST_CLOUD_STATUS = stringPreferencesKey("last_cloud_sync_status")
         val DRIVE_EMAIL = stringPreferencesKey("drive_account_email")
+        val MERCHANT_ADDRESS = stringPreferencesKey("merchant_address")
+        val MERCHANT_LOGO_PATH = stringPreferencesKey("merchant_logo_path")
     }
 
     val preferencesFlow: Flow<CloudSyncPreferences> = context.syncPrefsDataStore.data.map { prefs ->
@@ -58,11 +62,23 @@ class SyncPreferencesStore(private val context: Context) {
             lastFirestoreSyncMillis = prefs[Keys.LAST_FIRESTORE_SYNC] ?: 0L,
             lastDriveSyncMillis = prefs[Keys.LAST_DRIVE_SYNC] ?: 0L,
             lastCloudSyncStatus = prefs[Keys.LAST_CLOUD_STATUS] ?: "",
-            driveAccountEmail = prefs[Keys.DRIVE_EMAIL] ?: ""
+            driveAccountEmail = prefs[Keys.DRIVE_EMAIL] ?: "",
+            merchantAddress = prefs[Keys.MERCHANT_ADDRESS] ?: "",
+            merchantLogoPath = prefs[Keys.MERCHANT_LOGO_PATH] ?: ""
         )
     }
 
     suspend fun getSnapshot(): CloudSyncPreferences = preferencesFlow.first()
+
+    suspend fun updateMerchantProfile(
+        address: String? = null,
+        logoPath: String? = null
+    ) {
+        context.syncPrefsDataStore.edit { prefs ->
+            address?.let { prefs[Keys.MERCHANT_ADDRESS] = it.take(300) }
+            logoPath?.let { prefs[Keys.MERCHANT_LOGO_PATH] = it.take(500) }
+        }
+    }
 
     suspend fun updateBackupAutomation(
         autoDaily: Boolean? = null,

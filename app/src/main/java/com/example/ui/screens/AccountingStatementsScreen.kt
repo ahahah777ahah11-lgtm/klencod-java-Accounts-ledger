@@ -72,6 +72,7 @@ fun AccountingStatementsScreen(
     val context = LocalContext.current
     val state by vm.accountingStatementsState.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val syncPrefs by vm.syncPreferences.collectAsStateWithLifecycle()
     val currency = vm.currentCurrencySymbol()
     var activeTab by remember { mutableStateOf(StatementTab.INCOME_STATEMENT) }
 
@@ -241,7 +242,9 @@ fun AccountingStatementsScreen(
             headers = headers,
             rows = rows,
             isArabic = strings.isArabic,
-            storeName = store
+            storeName = store,
+            storeAddress = syncPrefs.merchantAddress,
+            storeLogoPath = syncPrefs.merchantLogoPath
         )
     }
 

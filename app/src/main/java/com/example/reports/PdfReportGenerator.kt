@@ -17,6 +17,18 @@ import java.io.OutputStream
 class PdfReportGenerator(private val context: Context) {
 
     val pdfBoxService = PdfBoxDocumentService(context)
+    private val arabicStatementRenderer = ArabicStatementPdfRenderer(context)
+
+    fun generateArabicCustomerStatementPdf(
+        output: OutputStream,
+        statement: ArabicCustomerStatementData
+    ) {
+        arabicStatementRenderer.render(output, statement)
+    }
+
+    fun printPdfFile(file: File, jobName: String) {
+        ArabicStatementPdfRenderer.printPdfFile(context, file, jobName)
+    }
 
     fun generateReportPdf(
         output: OutputStream,
@@ -26,17 +38,21 @@ class PdfReportGenerator(private val context: Context) {
         headers: List<String>,
         rows: List<List<String>>,
         isArabic: Boolean,
-        storeName: String = "Smart Ledger"
+        storeName: String = "Smart Ledger",
+        storeAddress: String = "",
+        storeLogoPath: String = ""
     ) {
+        val fullSubtitle = if (storeAddress.isNotBlank()) "$storeAddress • $subtitle" else subtitle
         pdfBoxService.generateTableReportPdf(
             output = output,
             title = title,
-            subtitle = subtitle,
+            subtitle = fullSubtitle,
             summaryPairs = summaryPairs,
             headers = headers,
             rows = rows,
             isArabic = isArabic,
-            footerBrand = storeName
+            footerBrand = storeName,
+            storeLogoPath = storeLogoPath
         )
     }
 
@@ -47,16 +63,20 @@ class PdfReportGenerator(private val context: Context) {
         subtitle: String,
         summaryPairs: List<Pair<String, String>>,
         rows: List<PdfTransactionRow>,
-        isArabic: Boolean
+        isArabic: Boolean,
+        storeAddress: String = "",
+        storeLogoPath: String = ""
     ) {
+        val fullSubtitle = if (storeAddress.isNotBlank()) "$storeAddress • $subtitle" else subtitle
         pdfBoxService.exportTransactionsReportPdf(
             output = output,
             reportTitle = reportTitle,
             storeName = storeName,
-            subtitle = subtitle,
+            subtitle = fullSubtitle,
             summaryPairs = summaryPairs,
             rows = rows,
-            isArabic = isArabic
+            isArabic = isArabic,
+            storeLogoPath = storeLogoPath
         )
     }
 
@@ -68,7 +88,9 @@ class PdfReportGenerator(private val context: Context) {
         storeName: String,
         storePhone: String,
         currencySymbol: String,
-        isArabic: Boolean
+        isArabic: Boolean,
+        storeAddress: String = "",
+        storeLogoPath: String = ""
     ) {
         pdfBoxService.exportInvoiceDocumentPdf(
             output = output,
@@ -78,7 +100,9 @@ class PdfReportGenerator(private val context: Context) {
             storeName = storeName,
             storePhone = storePhone,
             currencySymbol = currencySymbol,
-            isArabic = isArabic
+            isArabic = isArabic,
+            storeAddress = storeAddress,
+            storeLogoPath = storeLogoPath
         )
     }
 

@@ -84,9 +84,12 @@ import kotlinx.coroutines.launch
         ExpenseIncomeEntity::class,
         CategoryBudgetEntity::class,
         RecurringInvoiceEntity::class,
-        SupplierEntity::class
+        SupplierEntity::class,
+        EmployeeEntity::class,
+        SupplierInvoiceEntity::class,
+        AnnualInventoryClosureEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -259,6 +262,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `employees` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `position` TEXT NOT NULL, `baseSalary` REAL NOT NULL, `phone` TEXT NOT NULL, `notes` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_employees_name` ON `employees` (`name`)")
+
+                db.execSQL("CREATE TABLE IF NOT EXISTS `supplier_invoices` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `supplierId` INTEGER NOT NULL, `supplierName` TEXT NOT NULL, `invoiceNumber` TEXT NOT NULL, `dateMillis` INTEGER NOT NULL, `amount` REAL NOT NULL, `photoPath` TEXT NOT NULL, `notes` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_supplier_invoices_supplierId` ON `supplier_invoices` (`supplierId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_supplier_invoices_invoiceNumber` ON `supplier_invoices` (`invoiceNumber`)")
+
+                db.execSQL("CREATE TABLE IF NOT EXISTS `annual_inventory_closures` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `fiscalYear` TEXT NOT NULL, `totalStockValue` REAL NOT NULL, `totalProductsCount` INTEGER NOT NULL, `totalSalesAmount` REAL NOT NULL, `totalExpensesAmount` REAL NOT NULL, `netProfit` REAL NOT NULL, `closedAtMillis` INTEGER NOT NULL, `notes` TEXT NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_annual_inventory_closures_fiscalYear` ON `annual_inventory_closures` (`fiscalYear`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -271,7 +288,7 @@ abstract class AppDatabase : RoomDatabase() {
         private fun buildDatabase(appContext: Context): AppDatabase {
             lateinit var db: AppDatabase
             db = Room.databaseBuilder(appContext, AppDatabase::class.java, DATABASE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

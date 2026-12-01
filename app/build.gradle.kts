@@ -29,22 +29,22 @@ android {
     create("release") {
       val releaseKeystorePath = providers.environmentVariable("RELEASE_KEYSTORE_PATH").orNull
         ?.takeIf { it.isNotBlank() }
-        ?: providers.environmentVariable("KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
-        ?: "${rootDir}/my-upload-key.jks"
       val releaseStorePassword = providers.environmentVariable("RELEASE_KEYSTORE_PASSWORD").orNull
         ?.takeIf { it.isNotBlank() }
-        ?: providers.environmentVariable("STORE_PASSWORD").orNull
       val releaseKeyAlias = providers.environmentVariable("RELEASE_KEY_ALIAS").orNull
         ?.takeIf { it.isNotBlank() }
-        ?: providers.environmentVariable("KEY_ALIAS").orNull?.takeIf { it.isNotBlank() }
-        ?: "upload"
       val releaseKeyPassword = providers.environmentVariable("RELEASE_KEY_PASSWORD").orNull
         ?.takeIf { it.isNotBlank() }
-        ?: providers.environmentVariable("KEY_PASSWORD").orNull
-      storeFile = file(releaseKeystorePath)
-      storePassword = releaseStorePassword
-      keyAlias = releaseKeyAlias
-      keyPassword = releaseKeyPassword
+
+      val candidateFile = releaseKeystorePath?.let { file(it) }
+      if (candidateFile != null && candidateFile.exists() && candidateFile.length() > 0L &&
+        releaseStorePassword != null && releaseKeyAlias != null && releaseKeyPassword != null
+      ) {
+        storeFile = candidateFile
+        storePassword = releaseStorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      }
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -95,27 +95,25 @@ android {
   }
 }
 
-val releaseKeystoreFileForValidation = file(
-  providers.environmentVariable("RELEASE_KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
-    ?: providers.environmentVariable("KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
-    ?: "${rootDir}/my-upload-key.jks"
-)
-val hasReleaseStorePassword = !providers.environmentVariable("RELEASE_KEYSTORE_PASSWORD").orNull.isNullOrBlank() ||
-  !providers.environmentVariable("STORE_PASSWORD").orNull.isNullOrBlank()
-val hasReleaseKeyAlias = !providers.environmentVariable("RELEASE_KEY_ALIAS").orNull.isNullOrBlank() ||
-  !providers.environmentVariable("KEY_ALIAS").orNull.isNullOrBlank() ||
-  !providers.environmentVariable("KEYSTORE_PATH").orNull.isNullOrBlank()
-val hasReleaseKeyPassword = !providers.environmentVariable("RELEASE_KEY_PASSWORD").orNull.isNullOrBlank() ||
-  !providers.environmentVariable("KEY_PASSWORD").orNull.isNullOrBlank()
+val releaseKeystorePathForValidation = providers.environmentVariable("RELEASE_KEYSTORE_PATH").orNull
+  ?.takeIf { it.isNotBlank() }
+val hasReleaseStorePassword = !providers.environmentVariable("RELEASE_KEYSTORE_PASSWORD").orNull.isNullOrBlank()
+val hasReleaseKeyAlias = !providers.environmentVariable("RELEASE_KEY_ALIAS").orNull.isNullOrBlank()
+val hasReleaseKeyPassword = !providers.environmentVariable("RELEASE_KEY_PASSWORD").orNull.isNullOrBlank()
 
-tasks.matching { it.name == "validateSigningRelease" }.configureEach {
-  val ksFile = releaseKeystoreFileForValidation
+tasks.matching {
+  it.name in setOf("validateSigningRelease", "signingConfigWriterRelease", "packageRelease", "signReleaseBundle")
+}.configureEach {
+  val ksPath = releaseKeystorePathForValidation
   val hasStorePass = hasReleaseStorePassword
   val hasAlias = hasReleaseKeyAlias
   val hasKeyPass = hasReleaseKeyPassword
   doFirst {
+    val ksFile = ksPath?.let { file(it) }
     val missing = buildList {
-      if (!ksFile.exists() || ksFile.length() == 0L) add("RELEASE_KEYSTORE_BASE64 / RELEASE_KEYSTORE_PATH")
+      if (ksFile == null || !ksFile.exists() || ksFile.length() == 0L) {
+        add("RELEASE_KEYSTORE_BASE64 / RELEASE_KEYSTORE_PATH")
+      }
       if (!hasStorePass) add("RELEASE_KEYSTORE_PASSWORD")
       if (!hasAlias) add("RELEASE_KEY_ALIAS")
       if (!hasKeyPass) add("RELEASE_KEY_PASSWORD")
@@ -123,7 +121,8 @@ tasks.matching { it.name == "validateSigningRelease" }.configureEach {
     if (missing.isNotEmpty()) {
       throw GradleException(
         "Release signing credentials/keystore missing: ${missing.joinToString(", ")}. " +
-          "Provide all 4 GitHub Actions secrets to build a signed Release APK. " +
+          "Provide all 4 GitHub Actions secrets (RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, " +
+          "RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD) to build a signed Release APK. " +
           "Debug builds remain independent and unaffected."
       )
     }
@@ -147,10 +146,10 @@ dependencies {
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
-  // implementation(libs.androidx.camera.camera2)
-  // implementation(libs.androidx.camera.core)
-  // implementation(libs.androidx.camera.lifecycle)
-  // implementation(libs.androidx.camera.view)
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
@@ -169,6 +168,7 @@ dependencies {
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.jxl)
   implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.barcode.scanning)
   implementation(libs.pdfbox.android)
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)

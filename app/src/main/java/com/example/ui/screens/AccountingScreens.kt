@@ -368,6 +368,7 @@ fun TransactionHistoryScreen(
 
     fun writeTransactionsPdf(out: java.io.OutputStream) {
         val appSettings = vm.settings.value
+        val syncPrefs = vm.syncPreferences.value
         val rows = filtered.map { tx ->
             val cName = customerMap[tx.customerId]?.customer?.fullName ?: "#${tx.customerId}"
             val isPay = tx.type == TransactionType.PAYMENT.name ||
@@ -394,7 +395,9 @@ fun TransactionHistoryScreen(
                 strings.date to Formatters.formatDate(System.currentTimeMillis(), false)
             ),
             rows = rows,
-            isArabic = strings.isArabic
+            isArabic = strings.isArabic,
+            storeAddress = syncPrefs.merchantAddress,
+            storeLogoPath = syncPrefs.merchantLogoPath
         )
     }
 

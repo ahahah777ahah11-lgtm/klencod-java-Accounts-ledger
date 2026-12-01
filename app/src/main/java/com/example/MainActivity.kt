@@ -243,6 +243,7 @@ fun SmartLedgerAppRoot(
             val navController = rememberNavController()
             val backStackEntry by navController.currentBackStackEntryAsState()
             val destination = backStackEntry?.destination
+            var scannedBarcode by remember { mutableStateOf<String?>(null) }
 
             fun navigateTo(route: Any) {
                 navController.navigate(route) {
@@ -566,7 +567,27 @@ fun SmartLedgerAppRoot(
                                     )
                                 }
                                 composable<ItemsExcelImportRoute> { ItemsExcelImportScreen(vm = vm, onNavigate = ::navigateTo) }
-                                composable<InventoryRoute> { InventoryScreen(vm = vm) }
+                                 composable<InventoryRoute> { InventoryScreen(vm = vm) }
+                                 composable<SupplierInvoicesRoute> {
+                                     SupplierInvoicesAndPhotosScreen(
+                                         vm = vm,
+                                         onOpenBarcodeScanner = { navigateTo(BarcodeScannerRoute) },
+                                         scannedInvoiceNumber = scannedBarcode,
+                                         onClearScannedCode = { scannedBarcode = null }
+                                     )
+                                 }
+
+                                 composable<EmployeeSalariesRoute> { EmployeeSalaryScreen(vm = vm) }
+                                 composable<AnnualInventoryClosureRoute> { AnnualInventoryClosureScreen(vm = vm) }
+                                 composable<BarcodeScannerRoute> {
+                                     BarcodeScannerScreen(
+                                         onCodeScanned = { code ->
+                                             scannedBarcode = code
+                                             navController.popBackStack()
+                                         },
+                                         onNavigateBack = { navController.popBackStack() }
+                                     )
+                                 }
                                 composable<CurrenciesRoute> { CurrenciesScreen(vm = vm) }
                                 composable<ExpensesIncomeRoute> { ExpensesIncomeScreen(vm = vm) }
                                 composable<ReportsRoute> { ReportsScreen(vm = vm) }

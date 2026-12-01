@@ -280,4 +280,46 @@ interface OperationsDao {
     @Query("DELETE FROM expenses_income") suspend fun deleteAllExpensesIncome()
     @Query("DELETE FROM category_budgets") suspend fun deleteAllCategoryBudgets()
     @Query("DELETE FROM recurring_invoices") suspend fun deleteAllRecurringInvoices()
+
+    // Employees & Salaries
+    @Query("SELECT * FROM employees ORDER BY name COLLATE NOCASE ASC")
+    fun observeAllEmployees(): Flow<List<EmployeeEntity>>
+
+    @Query("SELECT * FROM employees ORDER BY id ASC")
+    suspend fun getAllEmployeesOnce(): List<EmployeeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEmployee(employee: EmployeeEntity): Long
+
+    @Update
+    suspend fun updateEmployee(employee: EmployeeEntity)
+
+    @Delete
+    suspend fun deleteEmployee(employee: EmployeeEntity)
+
+    // Supplier Invoices (with photo & bills)
+    @Query("SELECT * FROM supplier_invoices ORDER BY dateMillis DESC, id DESC")
+    fun observeAllSupplierInvoices(): Flow<List<SupplierInvoiceEntity>>
+
+    @Query("SELECT * FROM supplier_invoices WHERE supplierId = :supplierId ORDER BY dateMillis DESC, id DESC")
+    fun observeSupplierInvoicesBySupplier(supplierId: Long): Flow<List<SupplierInvoiceEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSupplierInvoice(invoice: SupplierInvoiceEntity): Long
+
+    @Update
+    suspend fun updateSupplierInvoice(invoice: SupplierInvoiceEntity)
+
+    @Delete
+    suspend fun deleteSupplierInvoice(invoice: SupplierInvoiceEntity)
+
+    // Annual Inventory Closures
+    @Query("SELECT * FROM annual_inventory_closures ORDER BY closedAtMillis DESC")
+    fun observeAllInventoryClosures(): Flow<List<AnnualInventoryClosureEntity>>
+
+    @Query("SELECT * FROM annual_inventory_closures WHERE fiscalYear = :fiscalYear LIMIT 1")
+    suspend fun getClosureByFiscalYear(fiscalYear: String): AnnualInventoryClosureEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertInventoryClosure(closure: AnnualInventoryClosureEntity): Long
 }

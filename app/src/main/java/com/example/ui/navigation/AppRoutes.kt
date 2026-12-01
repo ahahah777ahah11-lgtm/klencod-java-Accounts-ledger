@@ -50,3 +50,7 @@ import kotlinx.serialization.Serializable
 @Serializable object CloudSyncRoute                 // 41. Cloud Sync (Firestore, Google Drive & Daily Auto-Backups)
 @Serializable object SuppliersRoute                 // 42. Supplier Management & Item Assignment
 @Serializable object ItemsExcelImportRoute          // 43. Excel Items / Products Import
+@Serializable object SupplierInvoicesRoute          // 44. Supplier Purchase Invoices & Photos
+@Serializable object EmployeeSalariesRoute          // 45. Employee Salaries & Payroll
+@Serializable object AnnualInventoryClosureRoute    // 46. Annual Inventory Closure
+@Serializable object BarcodeScannerRoute            // 47. Barcode Scanner Camera

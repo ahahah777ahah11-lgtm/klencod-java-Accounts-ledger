@@ -7,10 +7,14 @@ import com.example.database.AppDatabase
 import com.example.models.CustomerEntity
 import com.example.models.ExpenseIncomeEntity
 import com.example.models.InvoiceLineItem
+import com.example.models.SettingsEntity
+import com.example.reports.ArabicStatementBuilder
+import com.example.reports.MerchantProfileInfo
 import com.example.reports.MonthlyAnalyticsEngine
 import com.example.reports.PdfBoxDocumentService
 import com.example.reports.PdfTransactionRow
 import com.example.reports.PdfReportGenerator
+import com.example.reports.StatementExcelExporter
 import com.example.repositories.LedgerRepository
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -24,8 +28,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Calendar
+import java.util.zip.ZipInputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -234,5 +242,120 @@ class ReportingAndPdfBoxRobolectricTest {
             assertTrue(text.contains("690 SAR")) // 650 - 50 + 90 = 690
             assertTrue(text.contains("490 SAR")) // Balance due = 690 - 200
         }
+    }
+
+    @Test
+    fun `arabic customer statement generates consistent PDF and RTL Excel with merchant logo, name, address, invoices, receipts, and balance`(): Unit = runBlocking {
+        val custId = repo.addCustomer(
+            CustomerEntity(fullName = "مؤسسة الأفق للتجارة", phone = "0508887766", address = "جدة - حي الروضة"),
+            openingBalance = 200.0,
+            currencyCode = "SAR"
+        ).getOrThrow()
+
+        repo.createInvoice(
+            customerId = custId,
+            customerName = "مؤسسة الأفق للتجارة",
+            items = listOf(InvoiceLineItem(name = "شاشة باركود", quantity = 2.0, unitPrice = 300.0)),
+            discount = 0.0,
+            tax = 0.0,
+            paidAmount = 100.0,
+            currencyCode = "SAR",
+            dueDateMillis = monthMillis(2026, Calendar.DECEMBER, 25),
+            notes = "فاتورة أجهزة"
+        ).getOrThrow()
+
+        repo.createVoucher(
+            type = "RECEIPT",
+            partyName = "مؤسسة الأفق للتجارة",
+            customerId = custId,
+            accountId = null,
+            amount = 250.0,
+            currencyCode = "SAR",
+            paymentMethod = "BANK_TRANSFER",
+            description = "سند قبض دفعة ثانية",
+            notes = "تحويل بنكي"
+        ).getOrThrow()
+
+        val logoFile = File(context.cacheDir, "test_merchant_logo.png")
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.BLUE)
+        FileOutputStream(logoFile).use { out ->
+            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bmp.recycle()
+
+        val summary = repo.getFreshCustomerSummary(custId)!!
+        val statementData = ArabicStatementBuilder.build(
+            merchant = MerchantProfileInfo.fromSettings(
+                settings = SettingsEntity(storeName = "متجر النور التجاري", contactPhone = "0114445566"),
+                merchantAddress = "الرياض - شارع الملك فهد",
+                merchantLogoPath = logoFile.absolutePath
+            ),
+            customer = summary,
+            currencySymbol = "ر.س",
+            allTransactions = db.accountingDao().getAllTransactionsOnce(),
+            allInvoices = db.operationsDao().getAllInvoicesOnce(),
+            allVouchers = db.operationsDao().getAllVouchersOnce(),
+            fromMillis = null,
+            toMillis = null
+        )
+
+        assertEquals(1, statementData.invoices.size)
+        assertTrue(statementData.receipts.isNotEmpty())
+        assertEquals(450.0, statementData.customer.currentBalance, 0.01) // 200 + 600 - 100 - 250
+
+        // Verify Arabic PDF export
+        val pdfOut = ByteArrayOutputStream()
+        pdfGenerator.generateArabicCustomerStatementPdf(pdfOut, statementData)
+        val pdfBytes = pdfOut.toByteArray()
+        assertTrue(pdfBytes.isNotEmpty())
+        assertTrue(String(pdfBytes, 0, 5, Charsets.US_ASCII).startsWith("%PDF-"))
+
+        // Verify Arabic RTL Multi-Sheet Excel (.xlsx) export with embedded logo
+        val xlsxOut = ByteArrayOutputStream()
+        StatementExcelExporter.exportArabicStatementXlsx(xlsxOut, statementData)
+        val xlsxBytes = xlsxOut.toByteArray()
+        assertTrue(xlsxBytes.isNotEmpty())
+
+        val zipEntries = mutableMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(xlsxBytes)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                zipEntries[entry.name] = zis.readBytes()
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        assertTrue(zipEntries.containsKey("xl/workbook.xml"))
+        assertTrue(zipEntries.containsKey("xl/media/logo.png"))
+        assertTrue(zipEntries.containsKey("xl/drawings/drawing1.xml"))
+        assertTrue(zipEntries.containsKey("xl/worksheets/sheet1.xml"))
+        assertTrue(zipEntries.containsKey("xl/worksheets/sheet2.xml"))
+        assertTrue(zipEntries.containsKey("xl/worksheets/sheet3.xml"))
+        assertTrue(zipEntries.containsKey("xl/worksheets/sheet4.xml"))
+
+        val workbookXml = String(zipEntries.getValue("xl/workbook.xml"), Charsets.UTF_8)
+        assertTrue(workbookXml.contains("كشف الحساب"))
+        assertTrue(workbookXml.contains("الفواتير"))
+        assertTrue(workbookXml.contains("سندات القبض والمدفوعات"))
+        assertTrue(workbookXml.contains("ملخص الرصيد"))
+
+        val sheet1Xml = String(zipEntries.getValue("xl/worksheets/sheet1.xml"), Charsets.UTF_8)
+        assertTrue(sheet1Xml.contains("rightToLeft=\"1\""))
+        assertTrue(sheet1Xml.contains("متجر النور التجاري"))
+        assertTrue(sheet1Xml.contains("الرياض - شارع الملك فهد"))
+        assertTrue(sheet1Xml.contains("مؤسسة الأفق للتجارة"))
+        assertTrue(sheet1Xml.contains("<drawing r:id=\"rId1\"/>"))
+
+        val sheet2Xml = String(zipEntries.getValue("xl/worksheets/sheet2.xml"), Charsets.UTF_8)
+        assertTrue(sheet2Xml.contains("شاشة باركود"))
+
+        val sheet3Xml = String(zipEntries.getValue("xl/worksheets/sheet3.xml"), Charsets.UTF_8)
+        assertTrue(sheet3Xml.contains("سند قبض"))
+
+        val sheet4Xml = String(zipEntries.getValue("xl/worksheets/sheet4.xml"), Charsets.UTF_8)
+        assertTrue(sheet4Xml.contains("450.0"))
+
+        logoFile.delete()
     }
 }

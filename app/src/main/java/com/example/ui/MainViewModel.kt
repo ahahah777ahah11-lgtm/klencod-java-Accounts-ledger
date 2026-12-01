@@ -6,8 +6,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import java.io.FileOutputStream
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.SmartLedgerApplication
@@ -612,6 +614,89 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.updateSettings(newSettings)
             OverdueReminderWorker.schedulePeriodic(app, newSettings.autoRemindersEnabled)
+        }
+    }
+
+    fun updateMerchantProfile(
+        storeName: String,
+        contactPhone: String,
+        merchantAddress: String,
+        notifyUser: Boolean = true
+    ) {
+        viewModelScope.launch {
+            val cleanName = storeName.trim().ifBlank { "Smart Ledger" }
+            val current = settings.value
+            repo.updateSettings(
+                current.copy(
+                    storeName = cleanName,
+                    contactPhone = contactPhone.trim()
+                )
+            )
+            syncPrefsStore.updateMerchantProfile(address = merchantAddress.trim())
+            if (notifyUser) {
+                postMessage(
+                    if (current.languageCode != "en") "تم حفظ بيانات التاجر والمتجر" else "Merchant profile saved"
+                )
+            }
+        }
+    }
+
+    fun setMerchantLogo(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val decoded = app.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    } ?: return@runCatching null
+
+                    val maxDim = 512
+                    val scaled = if (decoded.width > maxDim || decoded.height > maxDim) {
+                        val ratio = minOf(maxDim.toFloat() / decoded.width, maxDim.toFloat() / decoded.height)
+                        val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                        val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(decoded, w, h, true).also {
+                            if (it !== decoded) decoded.recycle()
+                        }
+                    } else {
+                        decoded
+                    }
+
+                    val brandingDir = File(app.filesDir, "branding").apply { mkdirs() }
+                    val destFile = File(brandingDir, "merchant_logo.png")
+                    FileOutputStream(destFile).use { out ->
+                        scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    scaled.recycle()
+                    destFile.absolutePath
+                }.getOrNull()
+            }
+
+            if (savedPath != null) {
+                syncPrefsStore.updateMerchantProfile(logoPath = savedPath)
+                postMessage(
+                    if (settings.value.languageCode != "en") "تم حفظ شعار المتجر بنجاح" else "Merchant logo saved"
+                )
+            } else {
+                postMessage(
+                    if (settings.value.languageCode != "en") "تعذر قراءة صورة الشعار" else "Could not read logo image"
+                )
+            }
+        }
+    }
+
+    fun clearMerchantLogo() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val currentPath = syncPreferences.value.merchantLogoPath
+                    if (currentPath.isNotBlank()) File(currentPath).delete()
+                    File(File(app.filesDir, "branding"), "merchant_logo.png").delete()
+                }
+            }
+            syncPrefsStore.updateMerchantProfile(logoPath = "")
+            postMessage(
+                if (settings.value.languageCode != "en") "تمت إزالة شعار المتجر" else "Merchant logo removed"
+            )
         }
     }
 
@@ -2985,6 +3070,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _isBusy.value = false
             postMessage(if (settings.value.languageCode != "en") "تم تنفيذ النسخ الاحتياطي والمزامنة اليومية" else "Daily backup & sync completed")
+        }
+    }
+
+    val allEmployeesFlow = repo.allEmployeesFlow
+    val allSupplierInvoicesFlow = repo.allSupplierInvoicesFlow
+    val allInventoryClosuresFlow = repo.allInventoryClosuresFlow
+
+    fun addEmployee(name: String, position: String, baseSalary: Double, phone: String, notes: String) {
+        viewModelScope.launch {
+            repo.addEmployee(name, position, baseSalary, phone, notes)
+            postMessage("تمت إضافة الموظف بنجاح")
+        }
+    }
+
+    fun recordEmployeeSalary(employeeName: String, amount: Double, notes: String) {
+        viewModelScope.launch {
+            repo.recordEmployeeSalary(employeeName, amount, notes)
+            postMessage("تم صرف الراتب بنجاح")
+        }
+    }
+
+    fun addSupplierInvoice(supplierId: Long, supplierName: String, invoiceNumber: String, amount: Double, photoPath: String, notes: String) {
+        viewModelScope.launch {
+            repo.addSupplierInvoice(supplierId, supplierName, invoiceNumber, amount, photoPath, notes)
+            postMessage("تمت إضافة وتصوير فاتورة المورد بنجاح")
+        }
+    }
+
+    fun closeAnnualInventory(fiscalYear: String, notes: String) {
+        viewModelScope.launch {
+            repo.closeAnnualInventory(fiscalYear, notes)
+            postMessage("تم إغلاق الجرد السنوي بنجاح")
         }
     }
 

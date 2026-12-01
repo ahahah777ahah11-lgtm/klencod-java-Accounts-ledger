@@ -401,6 +401,7 @@ fun InvoicesScreen(
             }.getOrDefault(emptyList())
             val custPhone = customers.firstOrNull { it.customer.id == inv.customerId }?.customer?.phone.orEmpty()
             val appSettings = vm.settings.value
+            val syncPrefs = vm.syncPreferences.value
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 vm.pdfGenerator.exportInvoiceDocumentPdf(
                     output = out,
@@ -410,7 +411,9 @@ fun InvoicesScreen(
                     storeName = appSettings.storeName.ifBlank { "Smart Ledger" },
                     storePhone = appSettings.contactPhone,
                     currencySymbol = currency,
-                    isArabic = strings.isArabic
+                    isArabic = strings.isArabic,
+                    storeAddress = syncPrefs.merchantAddress,
+                    storeLogoPath = syncPrefs.merchantLogoPath
                 )
             }
             vm.postMessage(if (strings.isArabic) "تم حفظ الفاتورة بصيغة PDF" else "Invoice PDF saved to device")
@@ -1040,6 +1043,7 @@ fun InvoicesScreen(
                             }.getOrDefault(emptyList())
                             val custPhone = customers.firstOrNull { it.customer.id == inv.customerId }?.customer?.phone.orEmpty()
                             val appSettings = vm.settings.value
+                            val syncPrefs = vm.syncPreferences.value
                             FileOutputStream(file).use { out ->
                                 vm.pdfGenerator.exportInvoiceDocumentPdf(
                                     output = out,
@@ -1049,7 +1053,9 @@ fun InvoicesScreen(
                                     storeName = appSettings.storeName.ifBlank { "Smart Ledger" },
                                     storePhone = appSettings.contactPhone,
                                     currencySymbol = currency,
-                                    isArabic = strings.isArabic
+                                    isArabic = strings.isArabic,
+                                    storeAddress = syncPrefs.merchantAddress,
+                                    storeLogoPath = syncPrefs.merchantLogoPath
                                 )
                             }
                             vm.pdfGenerator.shareFile(file, "application/pdf", inv.invoiceNumber)
@@ -1116,6 +1122,8 @@ fun VouchersScreen(
         val v = pendingSavePdfVoucher
         pendingSavePdfVoucher = null
         if (uri != null && v != null) {
+            val appSettings = vm.settings.value
+            val syncPrefs = vm.syncPreferences.value
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 vm.pdfGenerator.generateReportPdf(
                     output = out,
@@ -1128,7 +1136,10 @@ fun VouchersScreen(
                     ),
                     headers = listOf("Voucher", "Party", "Method", "Amount"),
                     rows = listOf(listOf(v.voucherNumber, v.partyName, v.paymentMethod, "${v.amount}")),
-                    isArabic = strings.isArabic
+                    isArabic = strings.isArabic,
+                    storeName = appSettings.storeName.ifBlank { "Smart Ledger" },
+                    storeAddress = syncPrefs.merchantAddress,
+                    storeLogoPath = syncPrefs.merchantLogoPath
                 )
             }
             vm.postMessage(if (strings.isArabic) "تم حفظ السند بصيغة PDF" else "Voucher PDF saved")
@@ -1236,6 +1247,8 @@ fun VouchersScreen(
                             }
                             IconButton(onClick = {
                                 val file = vm.pdfGenerator.createTempExportFile("${v.voucherNumber}.pdf")
+                                val appSettings = vm.settings.value
+                                val syncPrefs = vm.syncPreferences.value
                                 FileOutputStream(file).use { out ->
                                     vm.pdfGenerator.generateReportPdf(
                                         output = out,
@@ -1248,7 +1261,10 @@ fun VouchersScreen(
                                         ),
                                         headers = listOf("Voucher", "Party", "Method", "Amount"),
                                         rows = listOf(listOf(v.voucherNumber, v.partyName, v.paymentMethod, "${v.amount}")),
-                                        isArabic = strings.isArabic
+                                        isArabic = strings.isArabic,
+                                        storeName = appSettings.storeName.ifBlank { "Smart Ledger" },
+                                        storeAddress = syncPrefs.merchantAddress,
+                                        storeLogoPath = syncPrefs.merchantLogoPath
                                     )
                                 }
                                 vm.pdfGenerator.shareFile(file, "application/pdf", v.voucherNumber)

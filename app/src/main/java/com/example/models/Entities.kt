@@ -751,3 +751,52 @@ data class RecurringInvoiceEntity(
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
+@Serializable
+@Entity(
+    tableName = "employees",
+    indices = [Index(value = ["name"])]
+)
+data class EmployeeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val position: String = "",
+    val baseSalary: Double = 0.0,
+    val phone: String = "",
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(
+    tableName = "supplier_invoices",
+    indices = [Index(value = ["supplierId"]), Index(value = ["invoiceNumber"])]
+)
+data class SupplierInvoiceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val supplierId: Long,
+    val supplierName: String,
+    val invoiceNumber: String,
+    val dateMillis: Long = System.currentTimeMillis(),
+    val amount: Double = 0.0,
+    val photoPath: String = "",
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+@Entity(
+    tableName = "annual_inventory_closures",
+    indices = [Index(value = ["fiscalYear"], unique = true)]
+)
+data class AnnualInventoryClosureEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fiscalYear: String,
+    val totalStockValue: Double = 0.0,
+    val totalProductsCount: Int = 0,
+    val totalSalesAmount: Double = 0.0,
+    val totalExpensesAmount: Double = 0.0,
+    val netProfit: Double = 0.0,
+    val closedAtMillis: Long = System.currentTimeMillis(),
+    val notes: String = ""
+)
+

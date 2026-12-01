@@ -3,13 +3,19 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.provider.Settings
 import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +31,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,6 +53,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -100,6 +111,8 @@ fun SettingsScreen(
     var autoReminders by remember { mutableStateOf(currentSettings.autoRemindersEnabled) }
 
     val syncPrefs by vm.syncPreferences.collectAsStateWithLifecycle()
+    var merchantAddress by remember { mutableStateOf(syncPrefs.merchantAddress) }
+    var lastSyncedAddress by remember { mutableStateOf<String?>(null) }
     val categoryBudgets by vm.categoryBudgets.collectAsStateWithLifecycle()
     val expensesIncome by vm.expensesIncome.collectAsStateWithLifecycle()
     val currencySymbol = vm.currentCurrencySymbol()
@@ -112,6 +125,14 @@ fun SettingsScreen(
     var newPinInput by remember { mutableStateOf("") }
 
     var lastSyncedSettings by remember { mutableStateOf<com.example.models.SettingsEntity?>(null) }
+
+    val logoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            vm.setMerchantLogo(uri)
+        }
+    }
 
     var budgetCategory by remember { mutableStateOf("Operating") }
     var budgetLimitText by remember { mutableStateOf("") }
@@ -186,9 +207,14 @@ fun SettingsScreen(
     LaunchedEffect(syncPrefs) {
         requireBiometricSensitive = syncPrefs.requireBiometricForSensitiveActions
         requireBiometricDashboard = syncPrefs.requireBiometricForDashboard
+        if (lastSyncedAddress == null || syncPrefs.merchantAddress != lastSyncedAddress) {
+            merchantAddress = syncPrefs.merchantAddress
+            lastSyncedAddress = syncPrefs.merchantAddress
+        }
     }
 
     fun persist() {
+        vm.updateMerchantProfile(storeName, contactPhone, merchantAddress, notifyUser = false)
         vm.updateSettings(
             currentSettings.copy(
                 storeName = storeName.trim().ifBlank { "Smart Ledger" },
@@ -229,13 +255,113 @@ fun SettingsScreen(
             )
         }
 
-        // Category 1-4: General, Language, Themes, Icons
+        // Category 1-4: Merchant Profile, General, Language, Themes, Icons
         item {
+            val logoBitmap = remember(syncPrefs.merchantLogoPath) {
+                val path = syncPrefs.merchantLogoPath
+                if (path.isNotBlank() && java.io.File(path).exists()) {
+                    runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                } else {
+                    null
+                }
+            }
             LedgerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (strings.isArabic) "1. الإعدادات العامة واللغة (RTL/LTR)" else "1. General & Language", fontWeight = FontWeight.Bold)
-                    OutlinedTextField(storeName, { storeName = it }, label = { Text(if (strings.isArabic) "اسم المتجر / النشاط" else "Store Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(contactPhone, { contactPhone = it }, label = { Text(if (strings.isArabic) "رقم التواصل" else "Contact Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(if (strings.isArabic) "1. بيانات التاجر والمتجر واللغة (RTL/LTR)" else "1. Merchant Profile, General & Language", fontWeight = FontWeight.Bold)
+
+                    // Merchant Logo Picker Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (logoBitmap != null) {
+                                Image(
+                                    bitmap = logoBitmap,
+                                    contentDescription = if (strings.isArabic) "شعار التاجر" else "Merchant Logo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Store,
+                                    contentDescription = if (strings.isArabic) "شعار التاجر الافتراضي" else "Default Merchant Logo",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (strings.isArabic) "شعار التاجر / المتجر (يظهر في الكشوفات)" else "Merchant / Store Logo (shown on statements)",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(
+                                    onClick = {
+                                        logoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("pick_merchant_logo_button")
+                                ) {
+                                    Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(if (strings.isArabic) (if (logoBitmap != null) "تغيير الشعار" else "اختيار الشعار") else (if (logoBitmap != null) "Change Logo" else "Choose Logo"))
+                                }
+                                if (logoBitmap != null) {
+                                    IconButton(
+                                        onClick = { vm.clearMerchantLogo() },
+                                        modifier = Modifier.testTag("remove_merchant_logo_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = if (strings.isArabic) "إزالة الشعار" else "Remove Logo",
+                                            tint = semantic.danger
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = storeName,
+                        onValueChange = { storeName = it },
+                        label = { Text(if (strings.isArabic) "اسم التاجر / المتجر" else "Merchant / Store Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_store_name_input")
+                    )
+                    OutlinedTextField(
+                        value = merchantAddress,
+                        onValueChange = { merchantAddress = it },
+                        label = { Text(if (strings.isArabic) "عنوان التاجر / المتجر" else "Merchant / Store Address") },
+                        singleLine = false,
+                        maxLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_merchant_address_input")
+                    )
+                    OutlinedTextField(
+                        value = contactPhone,
+                        onValueChange = { contactPhone = it },
+                        label = { Text(if (strings.isArabic) "رقم التواصل" else "Contact Phone") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    SecondaryActionButton(
+                        text = if (strings.isArabic) "حفظ بيانات التاجر والعنوان" else "Save Merchant Name & Address",
+                        onClick = { vm.updateMerchantProfile(storeName, contactPhone, merchantAddress) },
+                        modifier = Modifier.fillMaxWidth().testTag("save_merchant_profile_button")
+                    )
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(

@@ -15,6 +15,8 @@ import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import java.io.File
 import java.io.OutputStream
 
 data class PdfTransactionRow(
@@ -91,7 +93,8 @@ class PdfBoxDocumentService(private val context: Context) {
         headers: List<String>,
         rows: List<List<String>>,
         isArabic: Boolean,
-        footerBrand: String = "Smart Ledger"
+        footerBrand: String = "Smart Ledger",
+        storeLogoPath: String = ""
     ) {
         ensureInitialized()
         PDDocument().use { document ->
@@ -144,7 +147,7 @@ class PdfBoxDocumentService(private val context: Context) {
                 y = pageH - margin
             }
 
-            // 1. Header Banner (#103B59 Dark Blue + #00D5D9 Turquoise stripe)
+            // 1. Header Banner (#103B59 Dark Blue + #00D5D9 Turquoise stripe + optional Merchant Logo)
             val bannerH = 62f
             setFillRgb(cs, 16, 59, 89)
             cs.addRect(margin, y - bannerH, contentW, bannerH)
@@ -152,6 +155,20 @@ class PdfBoxDocumentService(private val context: Context) {
             setFillRgb(cs, 0, 213, 217)
             cs.addRect(margin, y - bannerH, contentW, 4f)
             cs.fill()
+
+            val logoImg = loadPdfBoxLogo(document, storeLogoPath)
+            val logoOffset = if (logoImg != null) {
+                val logoBox = 44f
+                val logoX = pageW - margin - logoBox - 10f
+                val logoY = y - bannerH + 10f
+                setFillRgb(cs, 255, 255, 255)
+                cs.addRect(logoX, logoY, logoBox, logoBox)
+                cs.fill()
+                cs.drawImage(logoImg, logoX + 2f, logoY + 2f, logoBox - 4f, logoBox - 4f)
+                logoBox + 18f
+            } else {
+                0f
+            }
 
             drawSafeText(
                 stream = cs,
@@ -161,7 +178,7 @@ class PdfBoxDocumentService(private val context: Context) {
                 text = title,
                 x = margin + 12f,
                 y = y - 24f,
-                maxWidth = contentW - 24f
+                maxWidth = contentW - 24f - logoOffset
             )
             drawSafeText(
                 stream = cs,
@@ -171,7 +188,7 @@ class PdfBoxDocumentService(private val context: Context) {
                 text = subtitle,
                 x = margin + 12f,
                 y = y - 44f,
-                maxWidth = contentW - 24f
+                maxWidth = contentW - 24f - logoOffset
             )
             y -= (bannerH + 14f)
 
@@ -302,7 +319,8 @@ class PdfBoxDocumentService(private val context: Context) {
         subtitle: String,
         summaryPairs: List<Pair<String, String>>,
         rows: List<PdfTransactionRow>,
-        isArabic: Boolean
+        isArabic: Boolean,
+        storeLogoPath: String = ""
     ) {
         val headers = listOf(
             if (isArabic) "التاريخ" else "Date",
@@ -330,7 +348,8 @@ class PdfBoxDocumentService(private val context: Context) {
             headers = headers,
             rows = tableRows,
             isArabic = isArabic,
-            footerBrand = storeName
+            footerBrand = storeName,
+            storeLogoPath = storeLogoPath
         )
     }
 
@@ -346,7 +365,9 @@ class PdfBoxDocumentService(private val context: Context) {
         storeName: String,
         storePhone: String,
         currencySymbol: String,
-        isArabic: Boolean
+        isArabic: Boolean,
+        storeAddress: String = "",
+        storeLogoPath: String = ""
     ) {
         ensureInitialized()
         PDDocument().use { document ->
@@ -387,8 +408,22 @@ class PdfBoxDocumentService(private val context: Context) {
             cs.addRect(margin, y - bannerH, contentW, 4f)
             cs.fill()
 
+            val invLogo = loadPdfBoxLogo(document, storeLogoPath)
+            val logoPad = if (invLogo != null) {
+                val logoBox = 50f
+                val logoX = margin + 12f
+                val logoY = y - bannerH + 12f
+                cs.setNonStrokingColor(1f, 1f, 1f)
+                cs.addRect(logoX, logoY, logoBox, logoBox)
+                cs.fill()
+                cs.drawImage(invLogo, logoX + 2f, logoY + 2f, logoBox - 4f, logoBox - 4f)
+                logoBox + 12f
+            } else {
+                0f
+            }
+
             val headerTitle = if (isArabic) "فاتورة مبيعات #${invoice.invoiceNumber}" else "INVOICE #${invoice.invoiceNumber}"
-            drawSafeText(cs, fonts.bold, 17f, 255, 255, 255, headerTitle, margin + 14f, y - 26f, contentW - 150f)
+            drawSafeText(cs, fonts.bold, 17f, 255, 255, 255, headerTitle, margin + 14f + logoPad, y - 26f, contentW - 150f - logoPad)
             drawSafeText(
                 cs,
                 fonts.regular,
@@ -398,11 +433,12 @@ class PdfBoxDocumentService(private val context: Context) {
                 250,
                 buildString {
                     append(storeName)
+                    if (storeAddress.isNotBlank()) append(" • $storeAddress")
                     if (storePhone.isNotBlank()) append(" • $storePhone")
                 },
-                margin + 14f,
+                margin + 14f + logoPad,
                 y - 46f,
-                contentW - 150f
+                contentW - 150f - logoPad
             )
 
             // Status Badge inside header
@@ -605,6 +641,15 @@ class PdfBoxDocumentService(private val context: Context) {
             current = current.dropLast(1)
         }
         return current
+    }
+
+    private fun loadPdfBoxLogo(document: PDDocument, path: String): PDImageXObject? {
+        if (path.isBlank()) return null
+        val file = File(path)
+        if (!file.exists() || !file.isFile) return null
+        return runCatching {
+            PDImageXObject.createFromFile(file.absolutePath, document)
+        }.getOrNull()
     }
 
     companion object {

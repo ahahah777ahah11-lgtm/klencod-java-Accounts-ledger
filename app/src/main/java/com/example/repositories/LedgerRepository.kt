@@ -46,6 +46,9 @@ import com.example.models.SmsPerformanceStats
 import com.example.importexport.ItemsImportPreview
 import com.example.importexport.ItemsImportReport
 import com.example.models.DuplicateAction
+import com.example.models.EmployeeEntity
+import com.example.models.SupplierInvoiceEntity
+import com.example.models.AnnualInventoryClosureEntity
 import com.example.models.SmsTemplateEntity
 import com.example.models.SupplierEntity
 import com.example.models.TechnicalErrorLogEntity
@@ -87,6 +90,9 @@ class LedgerRepository(private val db: AppDatabase) {
     val allTransfersFlow: Flow<List<TransferEntity>> = opsDao.observeAllTransfers()
     val allCurrenciesFlow: Flow<List<CurrencyEntity>> = opsDao.observeAllCurrencies()
     val allSuppliersFlow: Flow<List<SupplierEntity>> = opsDao.observeAllSuppliers()
+    val allEmployeesFlow: Flow<List<EmployeeEntity>> = opsDao.observeAllEmployees()
+    val allSupplierInvoicesFlow: Flow<List<SupplierInvoiceEntity>> = opsDao.observeAllSupplierInvoices()
+    val allInventoryClosuresFlow: Flow<List<AnnualInventoryClosureEntity>> = opsDao.observeAllInventoryClosures()
     val allProductsFlow: Flow<List<ProductEntity>> = opsDao.observeAllProducts()
     val inventoryMovementsFlow: Flow<List<InventoryMovementEntity>> = opsDao.observeInventoryMovements()
     val allInvoicesFlow: Flow<List<InvoiceEntity>> = opsDao.observeAllInvoices()
@@ -2668,6 +2674,74 @@ class LedgerRepository(private val db: AppDatabase) {
                 isOverdue = isOverdue,
                 overdueDays = overdueDays
             )
+        }
+    }
+
+    suspend fun addEmployee(name: String, position: String, baseSalary: Double, phone: String, notes: String): Long {
+        return opsDao.insertEmployee(EmployeeEntity(name = name, position = position, baseSalary = baseSalary, phone = phone, notes = notes))
+    }
+
+    suspend fun recordEmployeeSalary(employeeName: String, amount: Double, notes: String): Long {
+        return accountingDao.insertExpenseIncome(
+            ExpenseIncomeEntity(
+                type = "EXPENSE",
+                category = "Employee Salary (رواتب موظفين)",
+                amount = amount,
+                title = "راتب: $employeeName",
+                notes = notes,
+                dateMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun addSupplierInvoice(supplierId: Long, supplierName: String, invoiceNumber: String, amount: Double, photoPath: String, notes: String): Long {
+        return db.withTransaction {
+            val invId = opsDao.insertSupplierInvoice(
+                SupplierInvoiceEntity(
+                    supplierId = supplierId,
+                    supplierName = supplierName,
+                    invoiceNumber = invoiceNumber,
+                    amount = amount,
+                    photoPath = photoPath,
+                    notes = notes
+                )
+            )
+            accountingDao.insertExpenseIncome(
+                ExpenseIncomeEntity(
+                    type = "EXPENSE",
+                    category = "Supplier Purchase (مشتريات مورِّد)",
+                    amount = amount,
+                    title = "فاتورة مورِّد: $supplierName (#$invoiceNumber)",
+                    notes = notes,
+                    dateMillis = System.currentTimeMillis()
+                )
+            )
+            invId
+        }
+    }
+
+    suspend fun closeAnnualInventory(fiscalYear: String, notes: String): Long {
+        return db.withTransaction {
+            val products = opsDao.getAllProductsOnce()
+            val totalStockValue = products.sumOf { it.costPrice * it.stockQuantity }
+            val totalProductsCount = products.size
+
+            val expenses = accountingDao.getAllExpensesIncomeOnce()
+            val totalExpenses = expenses.filter { it.type == "EXPENSE" }.sumOf { it.amount }
+            val totalSales = expenses.filter { it.type == "INCOME" }.sumOf { it.amount }
+            val netProfit = totalSales - totalExpenses
+
+            val closure = AnnualInventoryClosureEntity(
+                fiscalYear = fiscalYear,
+                totalStockValue = totalStockValue,
+                totalProductsCount = totalProductsCount,
+                totalSalesAmount = totalSales,
+                totalExpensesAmount = totalExpenses,
+                netProfit = netProfit,
+                notes = notes,
+                closedAtMillis = System.currentTimeMillis()
+            )
+            opsDao.insertInventoryClosure(closure)
         }
     }
 }

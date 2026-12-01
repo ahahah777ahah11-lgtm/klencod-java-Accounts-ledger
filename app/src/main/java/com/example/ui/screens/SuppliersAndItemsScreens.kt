@@ -175,6 +175,40 @@ fun SuppliersScreen(
         }
 
         item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryActionButton(
+                    text = if (strings.isArabic) "فواتير الموردين والصور" else "Supplier Invoices",
+                    icon = Icons.Default.Receipt,
+                    onClick = { onNavigate(com.example.ui.navigation.SupplierInvoicesRoute) },
+                    modifier = Modifier.weight(1f)
+                )
+                SecondaryActionButton(
+                    text = if (strings.isArabic) "رواتب الموظفين" else "Employee Salaries",
+                    icon = Icons.Default.Badge,
+                    onClick = { onNavigate(com.example.ui.navigation.EmployeeSalariesRoute) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryActionButton(
+                    text = if (strings.isArabic) "إغلاق الجرد السنوي" else "Annual Inventory Close",
+                    icon = Icons.Default.Lock,
+                    onClick = { onNavigate(com.example.ui.navigation.AnnualInventoryClosureRoute) },
+                    modifier = Modifier.weight(1f)
+                )
+                SecondaryActionButton(
+                    text = if (strings.isArabic) "مسح باركود الفاتورة" else "Barcode Scan",
+                    icon = Icons.Default.QrCodeScanner,
+                    onClick = { onNavigate(com.example.ui.navigation.BarcodeScannerRoute) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
             LedgerCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
