@@ -178,13 +178,13 @@ fun SuppliersScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryActionButton(
                     text = if (strings.isArabic) "فواتير الموردين والصور" else "Supplier Invoices",
-                    icon = Icons.Default.Receipt,
+                    icon = Icons.Default.Description,
                     onClick = { onNavigate(com.example.ui.navigation.SupplierInvoicesRoute) },
                     modifier = Modifier.weight(1f)
                 )
                 SecondaryActionButton(
                     text = if (strings.isArabic) "رواتب الموظفين" else "Employee Salaries",
-                    icon = Icons.Default.Badge,
+                    icon = Icons.Default.CheckCircle,
                     onClick = { onNavigate(com.example.ui.navigation.EmployeeSalariesRoute) },
                     modifier = Modifier.weight(1f)
                 )
@@ -195,13 +195,13 @@ fun SuppliersScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryActionButton(
                     text = if (strings.isArabic) "إغلاق الجرد السنوي" else "Annual Inventory Close",
-                    icon = Icons.Default.Lock,
+                    icon = Icons.Default.Edit,
                     onClick = { onNavigate(com.example.ui.navigation.AnnualInventoryClosureRoute) },
                     modifier = Modifier.weight(1f)
                 )
                 SecondaryActionButton(
                     text = if (strings.isArabic) "مسح باركود الفاتورة" else "Barcode Scan",
-                    icon = Icons.Default.QrCodeScanner,
+                    icon = Icons.Default.Search,
                     onClick = { onNavigate(com.example.ui.navigation.BarcodeScannerRoute) },
                     modifier = Modifier.weight(1f)
                 )

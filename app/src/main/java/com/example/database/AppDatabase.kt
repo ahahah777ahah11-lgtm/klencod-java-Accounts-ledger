@@ -42,6 +42,9 @@ import com.example.models.SmsBatchItemEntity
 import com.example.models.SmsLogEntity
 import com.example.models.SmsTemplateEntity
 import com.example.models.SupplierEntity
+import com.example.models.EmployeeEntity
+import com.example.models.SupplierInvoiceEntity
+import com.example.models.AnnualInventoryClosureEntity
 import com.example.models.TechnicalErrorLogEntity
 import com.example.models.TransactionEntity
 import com.example.models.TransferEntity

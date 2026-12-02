@@ -15,6 +15,9 @@ import com.example.models.InvoiceEntity
 import com.example.models.ProductEntity
 import com.example.models.RecurringInvoiceEntity
 import com.example.models.SupplierEntity
+import com.example.models.EmployeeEntity
+import com.example.models.SupplierInvoiceEntity
+import com.example.models.AnnualInventoryClosureEntity
 import com.example.models.TransferEntity
 import com.example.models.VoucherEntity
 import kotlinx.coroutines.flow.Flow

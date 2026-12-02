@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,19 +21,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.models.EmployeeEntity
 import com.example.models.SupplierEntity
 import com.example.models.SupplierInvoiceEntity
 import com.example.models.AnnualInventoryClosureEntity
-import com.example.models.ExpenseIncomeEntity
-import com.example.models.InvoiceEntity
 import com.example.ui.MainViewModel
 import com.example.utils.Formatters
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -176,7 +173,7 @@ private fun processImageProxy(scanner: com.google.mlkit.vision.barcode.BarcodeSc
             .addOnFailureListener {
                 it.printStackTrace()
             }
-            .addOnCompleteListened {
+            .addOnCompleteListener {
                 imageProxy.close()
             }
     } else {
@@ -187,15 +184,15 @@ private fun processImageProxy(scanner: com.google.mlkit.vision.barcode.BarcodeSc
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SupplierInvoicesAndPhotosScreen(
-    viewModel: MainViewModel,
+    vm: MainViewModel,
     onOpenBarcodeScanner: () -> Unit,
     scannedInvoiceNumber: String?,
     onClearScannedCode: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val suppliers by viewModel.allSuppliersFlow.collectAsState(initial = emptyList())
-    val supplierInvoices by viewModel.allSupplierInvoicesFlow.collectAsState(initial = emptyList())
+    val suppliers by vm.suppliers.collectAsStateWithLifecycle(initialValue = emptyList())
+    val supplierInvoices by vm.allSupplierInvoicesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     var showAddDialog by remember { mutableStateOf(false) }
     var selectedSupplier by remember { mutableStateOf<SupplierEntity?>(null) }
@@ -235,7 +232,7 @@ fun SupplierInvoicesAndPhotosScreen(
                 title = { Text("فواتير ومستندات الموردين (تصوير الفاتورة)") },
                 actions = {
                     IconButton(onClick = onOpenBarcodeScanner) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = "مسح باركود")
+                        Icon(Icons.Default.QrCode, contentDescription = "مسح باركود")
                     }
                 }
             )
@@ -267,7 +264,7 @@ fun SupplierInvoicesAndPhotosScreen(
                             modifier = Modifier.padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(Icons.Default.Receipt, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.height(8.dp))
                             Text("لا توجد فواتير موردين مصورة أو مسجلة بعد", style = MaterialTheme.typography.bodyLarge)
                             Text("اضغط على زر (+) لإضافة فاتورة وتصوير مستند المورد", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -322,9 +319,8 @@ fun SupplierInvoicesAndPhotosScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("المورد:", style = MaterialTheme.typography.bodyMedium)
-                    // Simple dropdown or selector for suppliers
                     if (suppliers.isEmpty()) {
-                        Text("لا يوجد موظفون أو موردون مسجلون. ياضافة مورد أولاً.", color = MaterialTheme.colorScheme.error)
+                        Text("لا يوجد موردون مسجلون. يرجى إضافة مورد أولاً.", color = MaterialTheme.colorScheme.error)
                     } else {
                         var expanded by remember { mutableStateOf(false) }
                         OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
@@ -350,7 +346,7 @@ fun SupplierInvoicesAndPhotosScreen(
                         modifier = Modifier.fillMaxWidth(),
                         trailingIcon = {
                             IconButton(onClick = onOpenBarcodeScanner) {
-                                Icon(Icons.Default.QrCodeScanner, contentDescription = "مسح باركود")
+                                Icon(Icons.Default.QrCode, contentDescription = "مسح باركود")
                             }
                         }
                     )
@@ -404,7 +400,7 @@ fun SupplierInvoicesAndPhotosScreen(
                         val amt = amountText.toDoubleOrNull() ?: 0.0
                         if (sup != null && invoiceNumber.isNotBlank() && amt > 0) {
                             scope.launch {
-                                viewModel.addSupplierInvoice(
+                                vm.addSupplierInvoice(
                                     supplierId = sup.id,
                                     supplierName = sup.name,
                                     invoiceNumber = invoiceNumber,
@@ -431,9 +427,9 @@ fun SupplierInvoicesAndPhotosScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EmployeeSalaryScreen(viewModel: MainViewModel) {
+fun EmployeeSalaryScreen(vm: MainViewModel) {
     val scope = rememberCoroutineScope()
-    val employees by viewModel.allEmployeesFlow.collectAsState(initial = emptyList())
+    val employees by vm.allEmployeesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var showAddEmployeeDialog by remember { mutableStateOf(false) }
     var showPaySalaryDialog by remember { mutableStateOf(false) }
     var selectedEmployee by remember { mutableStateOf<EmployeeEntity?>(null) }
@@ -476,7 +472,7 @@ fun EmployeeSalaryScreen(viewModel: MainViewModel) {
                             modifier = Modifier.padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(Icons.Default.Badge, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.height(8.dp))
                             Text("لا يوجد موظفون مسجلون بعد", style = MaterialTheme.typography.bodyLarge)
                             Text("اضغط على زر (+) لإضافة موظف جديد ورواتبه", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -549,7 +545,7 @@ fun EmployeeSalaryScreen(viewModel: MainViewModel) {
                         val sal = empSalary.toDoubleOrNull() ?: 0.0
                         if (empName.isNotBlank() && sal > 0) {
                             scope.launch {
-                                viewModel.addEmployee(empName, empPosition, sal, empPhone, empNotes)
+                                vm.addEmployee(empName, empPosition, sal, empPhone, empNotes)
                                 showAddEmployeeDialog = false
                             }
                         }
@@ -584,7 +580,7 @@ fun EmployeeSalaryScreen(viewModel: MainViewModel) {
                         val amt = payAmount.toDoubleOrNull() ?: 0.0
                         if (amt > 0) {
                             scope.launch {
-                                viewModel.recordEmployeeSalary(selectedEmployee!!.name, amt, "صرف راتب أساسي / إضافي")
+                                vm.recordEmployeeSalary(selectedEmployee!!.name, amt, "صرف راتب أساسي / إضافي")
                                 showPaySalaryDialog = false
                             }
                         }
@@ -602,9 +598,9 @@ fun EmployeeSalaryScreen(viewModel: MainViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AnnualInventoryClosureScreen(viewModel: MainViewModel) {
+fun AnnualInventoryClosureScreen(vm: MainViewModel) {
     val scope = rememberCoroutineScope()
-    val closures by viewModel.allInventoryClosuresFlow.collectAsState(initial = emptyList())
+    val closures by vm.allInventoryClosuresFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var showCloseDialog by remember { mutableStateOf(false) }
     var fiscalYearInput by remember { mutableStateOf("2026") }
     var notesInput by remember { mutableStateOf("إغلاق الجرد السنوي اليدوي") }
@@ -633,7 +629,7 @@ fun AnnualInventoryClosureScreen(viewModel: MainViewModel) {
                             modifier = Modifier.padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(Icons.Default.Inventory, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.height(8.dp))
                             Text("لا توجد عمليات إغلاق جرد سنوي مسجلة بعد", style = MaterialTheme.typography.bodyLarge)
                             Text("اضغط على زر القفل لإجراء عملية إغلاق الجرد السنوي وحساب صافي الأرباح وقيمة البضاعة", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -679,7 +675,7 @@ fun AnnualInventoryClosureScreen(viewModel: MainViewModel) {
                     onClick = {
                         if (fiscalYearInput.isNotBlank()) {
                             scope.launch {
-                                viewModel.closeAnnualInventory(fiscalYearInput, notesInput)
+                                vm.closeAnnualInventory(fiscalYearInput, notesInput)
                                 showCloseDialog = false
                             }
                         }

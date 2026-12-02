@@ -2682,7 +2682,7 @@ class LedgerRepository(private val db: AppDatabase) {
     }
 
     suspend fun recordEmployeeSalary(employeeName: String, amount: Double, notes: String): Long {
-        return accountingDao.insertExpenseIncome(
+        return opsDao.insertExpenseIncome(
             ExpenseIncomeEntity(
                 type = "EXPENSE",
                 category = "Employee Salary (رواتب موظفين)",
@@ -2706,7 +2706,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     notes = notes
                 )
             )
-            accountingDao.insertExpenseIncome(
+            opsDao.insertExpenseIncome(
                 ExpenseIncomeEntity(
                     type = "EXPENSE",
                     category = "Supplier Purchase (مشتريات مورِّد)",
@@ -2726,7 +2726,7 @@ class LedgerRepository(private val db: AppDatabase) {
             val totalStockValue = products.sumOf { it.costPrice * it.stockQuantity }
             val totalProductsCount = products.size
 
-            val expenses = accountingDao.getAllExpensesIncomeOnce()
+            val expenses = opsDao.getAllExpensesIncomeOnce()
             val totalExpenses = expenses.filter { it.type == "EXPENSE" }.sumOf { it.amount }
             val totalSales = expenses.filter { it.type == "INCOME" }.sumOf { it.amount }
             val netProfit = totalSales - totalExpenses
