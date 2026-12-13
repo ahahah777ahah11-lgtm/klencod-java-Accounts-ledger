@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
@@ -436,11 +437,12 @@ fun SmartLedgerAppRoot(
                             }
                         }
                     ) { innerPadding ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                        ) {
+                        SelectionContainer {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                            ) {
                             if (useNavRail) {
                                 NavigationRail(containerColor = semantic.menuColor) {
                                     topTabs.forEach { tab ->
@@ -662,6 +664,7 @@ fun SmartLedgerAppRoot(
                         }
                     }
                 }
+            }
 
                 if (isAppLocked) {
                     AppLockOverlay(

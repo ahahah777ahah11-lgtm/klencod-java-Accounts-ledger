@@ -1,0 +1,34 @@
+================================================================================
+SMART LEDGER - PROJECT CREATION & SOURCE CODE ARCHITECTURE
+================================================================================
+
+1. PROJECT IDENTITY & METADATA
+- App Name: Smart Ledger / دفتر الحسابات الذكي
+- Application ID (Package): com.aistudio.smartledger.k7m2qx
+- Firebase Project ID: deepseek-chat-af27f
+- Min SDK: 24 | Target SDK: 36 | Compile SDK: 36
+- Architecture: MVVM + Clean Architecture + Jetpack Compose + Room Database + Firebase Firestore & Auth
+
+2. CORE MODULES & PACKAGES
+- com.example.MainActivity: App root, navigation, biometrics, app lock overlay, and global SelectionContainer.
+- com.example.SmartLedgerApplication: Application class with WorkManager initialization and notification channels.
+- com.example.database.AppDatabase: Room database (Version 8) with robust migration paths (MIGRATION_7_8) preserving all customer records, transactions, and accounting history.
+- com.example.repositories.LedgerRepository: Central data repository managing Room DAOs and Firestore sync.
+- com.example.ui.MainViewModel: Shared ViewModel managing app state, flows, settings, and business logic.
+- com.example.ui.navigation.AppRoutes: Type-safe navigation routes using kotlinx.serialization.
+
+3. ADVANCED FEATURES & MODULES
+- Expenses & Daily Sales Invoices: Recording daily operating expenses, cash/credit sales, and partial payments.
+- Barcode Camera Scanning: ML Kit Barcode Scanning + CameraX integration for scanning invoice numbers.
+- Supplier Purchase Invoices & Photos: Supplier bills with camera/gallery photo attachments linked to accounts.
+- Employee Salaries & Payroll: Employee management and salary disbursement tracking.
+- Annual Inventory Closure: Annual inventory valuation and net profit calculation routines.
+- Backup & Restore: Local SQLite backup/restore and encrypted Google Drive sync.
+- OCR Scanner: Paper invoice text extraction and pre-fill.
+- Biometric & PIN Security: Fingerprint / Face Unlock and 4-digit PIN security lock.
+
+4. SIGNING & DEPLOYMENT CONFIGURATION
+- Debug Keystore: debug.keystore (Alias: androiddebugkey)
+- Release Keystore: my-upload-key.jks (Alias: upload)
+- GitHub Actions Workflow: .github/workflows/android-build.yml for automated Debug and Release APK signing and artifact uploads.
+================================================================================

@@ -1,0 +1,115 @@
+================================================================================
+SMART LEDGER - PROJECT TEXTS & LOCALIZATION STRINGS (ARABIC & ENGLISH)
+================================================================================
+
+1. APPLICATION TITLE / العنوان
+- Arabic: دفتر الحسابات الذكي
+- English: Smart Ledger
+
+2. NAVIGATION & TABS / التنقل والتبويبات
+- Home / الرئيسية
+- Dashboard / لوحة التحكم
+- Customers / العملاء
+- Operations / العمليات
+- More / القائمة والمزيد
+
+3. FINANCIAL METRICS & DASHBOARD / المؤشرات المالية
+- Total Debts / إجمالي الديون
+- Total Payments / إجمالي المدفوعات
+- Outstanding Balances / الأرصدة المستحقة
+- Credit Balances / الأرصدة الدائنة
+- Total Customers / إجمالي العملاء
+- Customers with Debts / عملاء عليهم ديون
+- Overdue Customers / العملاء المتأخرون
+- Fully Settled / الحسابات المسددة
+- Pending Transfers / حوالات معلقة
+- Recent Transactions / أحدث المعاملات
+- Recent Payments / أحدث المدفوعات
+
+4. CUSTOMERS & TRANSACTIONS / العملاء والمعاملات
+- Add Customer / إضافة عميل
+- Edit Customer / تعديل بيانات العميل
+- Record Debt / تسجيل دين جديد
+- Record Payment / تسجيل دفعة
+- Customer Balances / أرصدة العملاء
+- Overdue Debts / الديون المتأخرة
+- Customer Groups / مجموعات العملاء
+- Transaction History / سجل المعاملات
+
+5. COMMERCE, INVOICES & INVENTORY / التجارة، الفواتير والمخزون
+- Invoices / الفواتير
+- Vouchers / سندات القبض والصرف
+- Account Management / إدارة الحسابات
+- Products / إدارة المنتجات
+- Inventory / إدارة المخزون
+- Currencies / إدارة العملات
+- Expenses & Income / المصروفات والإيرادات
+- Financial Reports / التقارير المالية
+- Account Statements / كشوفات الحساب
+- Suppliers / إدارة الموردين
+- Import Items (Excel) / استيراد الأصناف من Excel
+- Barcode Scan / مسح باركود الفاتورة
+- Supplier Invoices / فواتير الموردين والصور
+- Employee Salaries / رواتب الموظفين
+- Annual Inventory Close / إغلاق الجرد السنوي
+
+6. SMS, MESSAGING & REMINDERS / الرسائل والتذكيرات
+- Send SMS / رسالة SMS
+- Batch SMS / رسائل الدفعات
+- SMS Management Hub / مركز إدارة SMS
+- Automatic Reminders / نظام التذكيرات التلقائي
+- SMS Templates / قوالب رسائل SMS
+
+7. BACKUP, IMPORT & CLOUD / النسخ الاحتياطي والاستيراد والسحاب
+- Database Import / استيراد قاعدة بيانات
+- Files, PDF & OCR Import / استيراد الملفات و PDF/OCR
+- Data Export / تصدير البيانات
+- Backup & Restore / النسخ الاحتياطي والاستعادة
+- Cloud Sync & Drive / المزامنة السحابية و Drive
+- Logs & Errors / السجلات والأخطاء
+
+8. SETTINGS & SYSTEM / الإعدادات والنظام
+- Settings / الإعدادات
+- Theme & Icons Studio / تخصيص الثيم والأيقونات
+- Permissions Manager / إدارة الصلاحيات
+- Notification Center / مركز الإشعارات
+- Global Search / البحث الشامل
+- Paper OCR Scanner / ماسح الفواتير والسجلات OCR
+- Financial Statements / القوائم المالية والميزانية
+
+9. COMMON ACTIONS / إجراءات شائعة
+- Save / حفظ
+- Cancel / إلغاء
+- Confirm / تأكيد
+- Delete / حذف
+- Search / بحث
+- Filter / تصفية
+- Sort / ترتيب
+- Select All / تحديد الكل
+- Clear / إلغاء التحديد
+- Archive / أرشفة
+- Restore / استعادة
+- Call / اتصال
+- Share / مشاركة
+- Export PDF / تصدير PDF
+- Export CSV / تصدير CSV
+- Export Excel / تصدير Excel
+- Full Name / الاسم الكامل
+- Phone Number / رقم الهاتف
+- Alternative Phone / هاتف بديل
+- Address / العنوان
+- Company Name / اسم الشركة / المتجر
+- Category / التصنيف
+- Notes / ملاحظات
+- Due Date / تاريخ الاستحقاق
+- Opening Balance / الرصيد الافتتاحي
+- Amount / المبلغ
+- Date / التاريخ
+- Description / البيان / الوصف
+- Reference Number / الرقم المرجعي
+- Payment Method / طريقة الدفع
+- Current Balance / الرصيد الحالي
+- No records available yet / لا توجد بيانات مسجلة حتى الآن
+- Loading... / جاري التحميل...
+- An error occurred / حدث خطأ
+================================================================================
