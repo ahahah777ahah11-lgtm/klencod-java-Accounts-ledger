@@ -17,6 +17,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.firestore
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -47,9 +48,14 @@ class FirestoreSyncRepository(
         roomDb: AppDatabase,
         backupManager: BackupManager
     ) : this(
-        firestore = FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        ),
+        firestore = run {
+            val dbId = context.applicationContext.getString(R.string.firestore_database_id)
+            if (dbId == "(default)" || dbId.isBlank()) {
+                Firebase.firestore
+            } else {
+                FirebaseFirestore.getInstance(com.google.firebase.FirebaseApp.getInstance(), dbId)
+            }
+        },
         roomDb = roomDb,
         backupManager = backupManager
     )
