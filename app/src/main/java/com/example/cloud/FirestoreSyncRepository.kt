@@ -96,10 +96,11 @@ class FirestoreSyncRepository(
         return firestore.collection("users")
             .document(userId)
             .collection("customers")
+            .orderBy("fullName", Query.Direction.ASCENDING)
+            .limit(100)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(SyncedCustomer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedBy { it.fullName.lowercase() }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
