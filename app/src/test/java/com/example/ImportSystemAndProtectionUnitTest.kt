@@ -72,7 +72,7 @@ class ImportSystemAndProtectionUnitTest {
 
     @Test
     fun `database schema version and import batch models uphold protection invariants`() {
-        assertEquals(7, AppDatabase.DATABASE_VERSION)
+        assertEquals(8, AppDatabase.DATABASE_VERSION)
         assertNotNull(AppDatabase.MIGRATION_6_7)
 
         val defaultCustomer = CustomerEntity(fullName = "Manual Client", phone = "0501112233")
